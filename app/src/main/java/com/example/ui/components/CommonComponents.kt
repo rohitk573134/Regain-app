@@ -49,10 +49,15 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -60,6 +65,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.domain.AppCatalogHelper
+import com.example.domain.HourlyUsageBucket
 import com.example.domain.OfflineAiCoachEngine
 import com.example.ui.theme.JetBrainsMonoFamily
 import kotlinx.coroutines.delay
@@ -258,6 +264,150 @@ fun UsageBarChart(
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+fun HourlyHeatmapChart(
+    hourlyBuckets: List<HourlyUsageBucket>,
+    modifier: Modifier = Modifier
+) {
+    val normalized = remember(hourlyBuckets) {
+        val byHour = hourlyBuckets.associateBy { it.hourOfDay }
+        (0..23).map { hr -> byHour[hr] ?: HourlyUsageBucket(hr, 0) }
+    }
+    val maxMin = (normalized.maxOfOrNull { it.totalMinutes } ?: 0).coerceAtLeast(15)
+    val peakHour = normalized.maxByOrNull { it.totalMinutes }?.takeIf { it.totalMinutes > 0 }?.hourOfDay
+    val primary = MaterialTheme.colorScheme.primary
+    val tertiary = MaterialTheme.colorScheme.tertiary
+    val track = MaterialTheme.colorScheme.surfaceVariant
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .semantics {
+                contentDescription = if (peakHour != null) {
+                    "24 hour usage heatmap, peak hour at ${peakHour}:00"
+                } else {
+                    "24 hour usage heatmap, no hourly usage recorded yet"
+                }
+            }
+    ) {
+        Canvas(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(82.dp)
+                .testTag("insights_hourly_heatmap_canvas")
+        ) {
+            val count = 24
+            val slotW = size.width / count
+            val barW = (slotW * 0.68f).coerceAtLeast(4.dp.toPx())
+            val maxH = size.height - 6.dp.toPx()
+
+            normalized.forEachIndexed { idx, bucket ->
+                val ratio = (bucket.totalMinutes.toFloat() / maxMin.toFloat()).coerceIn(0f, 1f)
+                val barH = if (bucket.totalMinutes > 0) (maxH * ratio).coerceAtLeast(8.dp.toPx()) else 4.dp.toPx()
+                val left = idx * slotW + (slotW - barW) / 2f
+                val top = size.height - barH
+                val color = when {
+                    bucket.totalMinutes == 0 -> track
+                    idx == peakHour -> tertiary
+                    ratio >= 0.55f -> primary
+                    else -> primary.copy(alpha = 0.45f)
+                }
+                drawRoundRect(
+                    color = color,
+                    topLeft = Offset(left, top),
+                    size = Size(barW, barH),
+                    cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx())
+                )
+            }
+        }
+        Spacer(modifier = Modifier.height(6.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            listOf("12a", "6a", "12p", "6p", "11p").forEach { label ->
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun SevenDaySparkline(
+    dailyMinutes: List<Int>,
+    goalMinutes: Int,
+    modifier: Modifier = Modifier
+) {
+    val safePoints = if (dailyMinutes.isEmpty()) List(7) { 0 } else dailyMinutes
+    val maxVal = (safePoints.maxOrNull() ?: 0).coerceAtLeast(goalMinutes).coerceAtLeast(60)
+    val lineColor = MaterialTheme.colorScheme.primary
+    val fillTop = MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)
+    val fillBottom = MaterialTheme.colorScheme.primary.copy(alpha = 0.02f)
+    val guideColor = MaterialTheme.colorScheme.outlineVariant
+
+    Canvas(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(54.dp)
+            .semantics {
+                contentDescription = "Seven day screen time trend"
+            }
+    ) {
+        val goalY = size.height * (1f - (goalMinutes.toFloat() / maxVal.toFloat()).coerceIn(0f, 1f))
+        drawLine(
+            color = guideColor,
+            start = Offset(0f, goalY),
+            end = Offset(size.width, goalY),
+            strokeWidth = 1.dp.toPx()
+        )
+        if (safePoints.size < 2) return@Canvas
+
+        val stepX = size.width / (safePoints.size - 1).coerceAtLeast(1)
+        val strokePath = Path()
+        val fillPath = Path()
+
+        safePoints.forEachIndexed { idx, value ->
+            val x = idx * stepX
+            val y = size.height * (1f - (value.toFloat() / maxVal.toFloat()).coerceIn(0f, 1f))
+            if (idx == 0) {
+                strokePath.moveTo(x, y)
+                fillPath.moveTo(x, size.height)
+                fillPath.lineTo(x, y)
+            } else {
+                strokePath.lineTo(x, y)
+                fillPath.lineTo(x, y)
+            }
+            if (idx == safePoints.lastIndex) {
+                fillPath.lineTo(x, size.height)
+                fillPath.close()
+            }
+        }
+
+        drawPath(
+            path = fillPath,
+            brush = Brush.verticalGradient(listOf(fillTop, fillBottom))
+        )
+        drawPath(
+            path = strokePath,
+            color = lineColor,
+            style = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+        )
+        safePoints.forEachIndexed { idx, value ->
+            val x = idx * stepX
+            val y = size.height * (1f - (value.toFloat() / maxVal.toFloat()).coerceIn(0f, 1f))
+            drawCircle(
+                color = lineColor,
+                radius = if (idx == safePoints.lastIndex) 4.dp.toPx() else 2.5.dp.toPx(),
+                center = Offset(x, y)
+            )
         }
     }
 }

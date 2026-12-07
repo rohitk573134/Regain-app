@@ -82,7 +82,11 @@ private val mainDestinations = listOf(
 )
 
 @Composable
-fun FocusFlowApp(viewModel: MainViewModel) {
+fun FocusFlowApp(
+    viewModel: MainViewModel,
+    requestedRoute: String? = null,
+    routeRequestNonce: Int = 0
+) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -155,6 +159,12 @@ fun FocusFlowApp(viewModel: MainViewModel) {
                     }
                     launchSingleTop = true
                     restoreState = true
+                }
+            }
+
+            LaunchedEffect(requestedRoute, routeRequestNonce) {
+                if (!requestedRoute.isNullOrBlank()) {
+                    navigateToTab(requestedRoute)
                 }
             }
 
@@ -234,8 +244,13 @@ fun FocusFlowApp(viewModel: MainViewModel) {
                                 InsightsScreen(
                                     uiState = uiState,
                                     catalogHelper = viewModel.appCatalogHelper,
+                                    isRelaxingLocked = { viewModel.isRelaxingRuleLocked() },
+                                    onVerifyStrictPin = { pin -> viewModel.verifyStrictPin(pin) },
                                     onRefreshUsage = { viewModel.refreshSystemState() },
-                                    onOpenAppLimits = { navigateToTab(FocusRoutes.PROTECT) }
+                                    onOpenAppLimits = { navigateToTab(FocusRoutes.PROTECT) },
+                                    onSetAppBlocked = { app, blocked -> viewModel.toggleAppBlocked(app, blocked) },
+                                    onSetAppTempBlock = { app, mins -> viewModel.setTemporaryBlock(app, mins) },
+                                    onSetAppDailyLimit = { app, limit, warn -> viewModel.setDailyLimit(app, limit, warn) }
                                 )
                             }
 
@@ -243,8 +258,8 @@ fun FocusFlowApp(viewModel: MainViewModel) {
                                 FocusScreen(
                                     uiState = uiState,
                                     catalogHelper = viewModel.appCatalogHelper,
-                                    onStartSession = { focusMin, breakMin, mode, label ->
-                                        viewModel.startFocusSession(focusMin, breakMin, mode, label)
+                                    onStartSession = { focusMin, breakMin, mode, label, rounds, longBreakMin ->
+                                        viewModel.startFocusSession(focusMin, breakMin, mode, label, rounds, longBreakMin)
                                     },
                                     onPauseTimer = { viewModel.pauseTimer() },
                                     onResumeTimer = { viewModel.resumeTimer() },
@@ -252,7 +267,10 @@ fun FocusFlowApp(viewModel: MainViewModel) {
                                     onSkipBreak = { viewModel.skipBreak() },
                                     onToggleAllowedInFocus = { app, allowed ->
                                         viewModel.toggleAllowedInFocus(app, allowed)
-                                    }
+                                    },
+                                    onSelectAmbientSound = { viewModel.setAmbientSoundscape(it) },
+                                    onToggleAmbientPreview = { viewModel.toggleAmbientPreview(it) },
+                                    onChangeAmbientVolume = { viewModel.setAmbientVolume(it) }
                                 )
                             }
 
@@ -298,6 +316,7 @@ fun FocusFlowApp(viewModel: MainViewModel) {
                                     onSetThemeMode = { viewModel.setThemeMode(it) },
                                     onUpdateGoals = { s, f, st -> viewModel.updateGoals(s, f, st) },
                                     onSetStrictMode = { en, cd, pin -> viewModel.setStrictMode(en, cd, pin) },
+                                    onSetFrictionMode = { viewModel.setFrictionMode(it) },
                                     onExportBackup = { exportBackupLauncher.launch("focusflow_backup.json") },
                                     onImportBackup = { importBackupLauncher.launch(arrayOf("application/json", "*/*")) },
                                     onRequestNotificationsPerm = {

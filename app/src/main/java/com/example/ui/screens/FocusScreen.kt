@@ -21,7 +21,9 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.SkipNext
@@ -46,6 +48,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -54,10 +57,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.data.local.entity.FocusSessionMode
 import com.example.data.local.entity.FocusSessionStatus
+import com.example.domain.AmbientSoundscape
 import com.example.domain.AppCatalogHelper
 import com.example.domain.InstalledAppInfo
 import com.example.service.TimerPhase
@@ -73,12 +79,15 @@ import kotlin.math.roundToInt
 fun FocusScreen(
     uiState: MainUiState,
     catalogHelper: AppCatalogHelper,
-    onStartSession: (focusMin: Int, breakMin: Int, mode: FocusSessionMode, goalLabel: String) -> Unit,
+    onStartSession: (focusMin: Int, breakMin: Int, mode: FocusSessionMode, goalLabel: String, rounds: Int, longBreakMin: Int) -> Unit,
     onPauseTimer: () -> Unit,
     onResumeTimer: () -> Unit,
     onStopTimer: () -> Unit,
     onSkipBreak: () -> Unit,
-    onToggleAllowedInFocus: (InstalledAppInfo, Boolean) -> Unit
+    onToggleAllowedInFocus: (InstalledAppInfo, Boolean) -> Unit,
+    onSelectAmbientSound: (AmbientSoundscape) -> Unit = {},
+    onToggleAmbientPreview: (AmbientSoundscape) -> Unit = {},
+    onChangeAmbientVolume: (Float) -> Unit = {}
 ) {
     val timer = uiState.timerState
     val isIdle = timer.phase == TimerPhase.IDLE
@@ -88,6 +97,12 @@ fun FocusScreen(
     }
     var breakMinutesSlider by remember(uiState.preferences.defaultBreakMinutes) {
         mutableFloatStateOf(uiState.preferences.defaultBreakMinutes.toFloat())
+    }
+    var roundsCount by remember(uiState.preferences.pomodoroRoundsTarget) {
+        mutableIntStateOf(uiState.preferences.pomodoroRoundsTarget.coerceIn(1, 6))
+    }
+    var longBreakSlider by remember(uiState.preferences.longBreakMinutes) {
+        mutableFloatStateOf(uiState.preferences.longBreakMinutes.toFloat())
     }
     var selectedGoal by remember { mutableStateOf("Deep Focus") }
     var showAllowedAppsDialog by remember { mutableStateOf(false) }
@@ -119,7 +134,10 @@ fun FocusScreen(
 
     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         LazyColumn(
-            modifier = Modifier.widthIn(max = 720.dp).fillMaxSize(),
+            modifier = Modifier
+                .widthIn(max = 720.dp)
+                .fillMaxSize()
+                .testTag("focus_list"),
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
@@ -129,7 +147,11 @@ fun FocusScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Focus Studio", style = MaterialTheme.typography.headlineLarge)
+                    Text(
+                        "Focus Studio",
+                        style = MaterialTheme.typography.headlineLarge,
+                        modifier = Modifier.semantics { heading() }
+                    )
                     OutlinedButton(
                         onClick = { showAllowedAppsDialog = true },
                         modifier = Modifier.testTag("focus_allowed_apps_button")
@@ -192,10 +214,10 @@ fun FocusScreen(
                         ) {
                             Text(
                                 text = when (timer.phase) {
-                                    TimerPhase.IDLE -> "${selectedMode.label} • Ready"
-                                    TimerPhase.FOCUSING -> "${timer.goalLabel} • Blocking Active"
-                                    TimerPhase.PAUSED -> "Session Paused"
-                                    TimerPhase.BREAK -> "Mindful Break"
+                                    TimerPhase.IDLE -> "${selectedMode.label} • ${roundsCount} Round(s)"
+                                    TimerPhase.FOCUSING -> "${timer.goalLabel} • Round ${timer.currentRound}/${timer.totalRounds}"
+                                    TimerPhase.PAUSED -> "Paused • Round ${timer.currentRound}/${timer.totalRounds}"
+                                    TimerPhase.BREAK -> "Mindful Break • Round ${timer.currentRound}/${timer.totalRounds}"
                                 },
                                 style = MaterialTheme.typography.labelLarge,
                                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
@@ -287,6 +309,38 @@ fun FocusScreen(
                                     valueRange = 0f..30f,
                                     steps = 5
                                 )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text("Pomodoro Rounds", style = MaterialTheme.typography.bodyMedium)
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        listOf(1, 2, 4, 6).forEach { count ->
+                                            FilterChip(
+                                                selected = roundsCount == count,
+                                                onClick = { roundsCount = count },
+                                                label = { Text("${count}x") },
+                                                modifier = Modifier.testTag("focus_rounds_$count")
+                                            )
+                                        }
+                                    }
+                                }
+                                if (roundsCount > 1) {
+                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                        Text("Final Long Break", style = MaterialTheme.typography.bodyMedium)
+                                        Text(
+                                            "${longBreakSlider.roundToInt()} min",
+                                            style = MaterialTheme.typography.labelLarge.copy(fontFamily = JetBrainsMonoFamily)
+                                        )
+                                    }
+                                    Slider(
+                                        value = longBreakSlider,
+                                        onValueChange = { longBreakSlider = it },
+                                        valueRange = 5f..35f,
+                                        steps = 5
+                                    )
+                                }
                             }
                             Spacer(modifier = Modifier.height(12.dp))
                             Button(
@@ -295,7 +349,9 @@ fun FocusScreen(
                                         focusMinutesSlider.roundToInt(),
                                         breakMinutesSlider.roundToInt(),
                                         selectedMode,
-                                        selectedGoal
+                                        selectedGoal,
+                                        roundsCount,
+                                        longBreakSlider.roundToInt()
                                     )
                                 },
                                 modifier = Modifier
@@ -344,6 +400,79 @@ fun FocusScreen(
                                     Spacer(modifier = Modifier.width(6.dp))
                                     Text("Finish")
                                 }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Offline Ambient Soundscape Card
+            item {
+                val selectedSound = uiState.preferences.ambientSoundscape
+                val isPreviewing = uiState.activeAmbientSound != AmbientSoundscape.OFF
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                    shape = MaterialTheme.shapes.large,
+                    modifier = Modifier.testTag("focus_ambient_card")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Rounded.GraphicEq, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Column {
+                                    Text("Offline Ambient Soundscape", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                    Text(selectedSound.subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                            if (selectedSound != AmbientSoundscape.OFF) {
+                                OutlinedButton(
+                                    onClick = { onToggleAmbientPreview(selectedSound) },
+                                    modifier = Modifier.testTag("ambient_preview_button")
+                                ) {
+                                    Text(if (isPreviewing && uiState.activeAmbientSound == selectedSound) "Mute" else "Preview")
+                                }
+                            }
+                        }
+
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(AmbientSoundscape.entries) { sound ->
+                                FilterChip(
+                                    selected = selectedSound == sound,
+                                    onClick = { onSelectAmbientSound(sound) },
+                                    label = { Text(sound.label) },
+                                    modifier = Modifier.testTag("ambient_chip_${sound.name.lowercase()}")
+                                )
+                            }
+                        }
+
+                        if (selectedSound != AmbientSoundscape.OFF) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    Icons.AutoMirrored.Rounded.VolumeUp,
+                                    contentDescription = "Ambient volume",
+                                    modifier = Modifier.size(18.dp),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Slider(
+                                    value = uiState.preferences.ambientVolume,
+                                    onValueChange = onChangeAmbientVolume,
+                                    valueRange = 0.05f..1f,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "${(uiState.preferences.ambientVolume * 100).roundToInt()}%",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontFamily = JetBrainsMonoFamily)
+                                )
                             }
                         }
                     }

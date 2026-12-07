@@ -7,6 +7,7 @@ import com.example.FocusFlowApplication
 import com.example.data.local.entity.AppRuleEntity
 import com.example.data.local.entity.ScheduleEntity
 import com.example.data.preferences.UserPreferencesState
+import com.example.domain.FrictionChallengeHelper
 import com.example.domain.ScheduleEvaluator
 import com.example.ui.blocker.BlockInterstitialActivity
 import kotlinx.coroutines.CoroutineScope
@@ -83,6 +84,9 @@ class BlockerAccessibilityService : AccessibilityService() {
             )
 
             if (eval.shouldBlock) {
+                if (FrictionChallengeHelper.hasActiveGracePass(pkg) && !prefs.strictModeEnabled) {
+                    return@launch
+                }
                 val now = System.currentTimeMillis()
                 val isDuplicateBounce = (pkg == lastBlockedPkg && now - lastBlockedAtMs < 2000L)
                 lastBlockedPkg = pkg
@@ -106,6 +110,7 @@ class BlockerAccessibilityService : AccessibilityService() {
                     putExtra(BlockInterstitialActivity.EXTRA_REASON_DETAIL, eval.detailLabel)
                     putExtra(BlockInterstitialActivity.EXTRA_STRICT_MODE, prefs.strictModeEnabled)
                     putExtra(BlockInterstitialActivity.EXTRA_COOLDOWN_SEC, prefs.strictModeCooldownSeconds)
+                    putExtra(BlockInterstitialActivity.EXTRA_FRICTION_MODE, prefs.frictionMode.name)
                 }
                 startActivity(intent)
             }

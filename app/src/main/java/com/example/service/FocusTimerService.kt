@@ -20,6 +20,9 @@ import com.example.R
 import com.example.data.local.entity.FocusSessionEntity
 import com.example.data.local.entity.FocusSessionMode
 import com.example.data.local.entity.FocusSessionStatus
+import com.example.domain.AmbientAudioEngine
+import com.example.domain.AmbientSoundscape
+import com.example.widget.FocusGlanceWidgetProvider
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -44,6 +47,9 @@ data class FocusTimerState(
     val goalLabel: String = "Deep Focus",
     val focusDurationMinutes: Int = 25,
     val breakDurationMinutes: Int = 5,
+    val longBreakMinutes: Int = 15,
+    val currentRound: Int = 1,
+    val totalRounds: Int = 1,
     val remainingSeconds: Int = 25 * 60,
     val totalPhaseSeconds: Int = 25 * 60,
     val distractionAttempts: Int = 0,
@@ -83,14 +89,16 @@ class FocusTimerService : Service() {
             ACTION_START -> {
                 val focusMin = intent.getIntExtra(EXTRA_FOCUS_MINUTES, 25).coerceIn(1, 180)
                 val breakMin = intent.getIntExtra(EXTRA_BREAK_MINUTES, 5).coerceIn(0, 60)
+                val longBreakMin = intent.getIntExtra(EXTRA_LONG_BREAK_MINUTES, 15).coerceIn(5, 45)
+                val rounds = intent.getIntExtra(EXTRA_ROUNDS, 1).coerceIn(1, 8)
                 val modeName = intent.getStringExtra(EXTRA_MODE) ?: FocusSessionMode.POMODORO.name
                 val mode = runCatching { FocusSessionMode.valueOf(modeName) }.getOrDefault(FocusSessionMode.POMODORO)
                 val goal = intent.getStringExtra(EXTRA_GOAL_LABEL) ?: "Deep Focus"
-                startFocusSession(focusMin, breakMin, mode, goal)
+                startFocusSession(focusMin, breakMin, longBreakMin, rounds, mode, goal)
             }
             ACTION_PAUSE -> pauseTimer()
             ACTION_RESUME -> resumeTimer()
-            ACTION_SKIP_BREAK -> finishSessionAndReset(completed = true)
+            ACTION_SKIP_BREAK -> advanceAfterBreakOrFinish()
             ACTION_STOP -> finishSessionAndReset(completed = false)
         }
         return START_NOT_STICKY
@@ -99,6 +107,8 @@ class FocusTimerService : Service() {
     private fun startFocusSession(
         focusMin: Int,
         breakMin: Int,
+        longBreakMin: Int,
+        totalRounds: Int,
         mode: FocusSessionMode,
         goalLabel: String
     ) {
@@ -110,6 +120,9 @@ class FocusTimerService : Service() {
                 goalLabel = goalLabel,
                 focusDurationMinutes = focusMin,
                 breakDurationMinutes = breakMin,
+                longBreakMinutes = longBreakMin,
+                currentRound = 1,
+                totalRounds = totalRounds,
                 remainingSeconds = totalSec,
                 totalPhaseSeconds = totalSec,
                 distractionAttempts = 0,
@@ -119,13 +132,26 @@ class FocusTimerService : Service() {
         }
         phaseTargetElapsedMs = SystemClock.elapsedRealtime() + totalSec * 1000L
         promoteToForeground()
+        FocusGlanceWidgetProvider.requestRefresh(this)
+        startSelectedAmbientSoundIfConfigured()
         startTicker()
+    }
+
+    private fun startSelectedAmbientSoundIfConfigured() {
+        val app = application as FocusFlowApplication
+        serviceScope.launch(Dispatchers.IO) {
+            val prefs = app.repository.getPreferencesSnapshot()
+            if (prefs.ambientSoundscape != AmbientSoundscape.OFF) {
+                AmbientAudioEngine.start(prefs.ambientSoundscape, prefs.ambientVolume)
+            }
+        }
     }
 
     private fun pauseTimer() {
         val current = FocusTimerStateHolder.state.value
         if (current.phase == TimerPhase.FOCUSING || current.phase == TimerPhase.BREAK) {
             tickerJob?.cancel()
+            AmbientAudioEngine.stop()
             FocusTimerStateHolder.update {
                 it.copy(
                     phase = TimerPhase.PAUSED,
@@ -133,6 +159,7 @@ class FocusTimerService : Service() {
                 )
             }
             updateNotification()
+            FocusGlanceWidgetProvider.requestRefresh(this)
         }
     }
 
@@ -142,6 +169,10 @@ class FocusTimerService : Service() {
             val targetPhase = current.pausedFromPhase
             FocusTimerStateHolder.update { it.copy(phase = targetPhase) }
             phaseTargetElapsedMs = SystemClock.elapsedRealtime() + current.remainingSeconds * 1000L
+            if (targetPhase == TimerPhase.FOCUSING) {
+                startSelectedAmbientSoundIfConfigured()
+            }
+            FocusGlanceWidgetProvider.requestRefresh(this)
             startTicker()
         }
     }
@@ -170,9 +201,16 @@ class FocusTimerService : Service() {
         val current = FocusTimerStateHolder.state.value
         triggerHapticCue()
         if (current.phase == TimerPhase.FOCUSING) {
+            AmbientAudioEngine.stop()
             saveSessionRecord(completed = true, state = current)
-            if (current.breakDurationMinutes > 0) {
-                val breakSec = current.breakDurationMinutes * 60
+            val isFinalRound = current.currentRound >= current.totalRounds
+            val chosenBreakMin = if (isFinalRound && current.totalRounds > 1) {
+                current.longBreakMinutes
+            } else {
+                current.breakDurationMinutes
+            }
+            if (chosenBreakMin > 0) {
+                val breakSec = chosenBreakMin * 60
                 FocusTimerStateHolder.update {
                     it.copy(
                         phase = TimerPhase.BREAK,
@@ -182,14 +220,43 @@ class FocusTimerService : Service() {
                     )
                 }
                 phaseTargetElapsedMs = SystemClock.elapsedRealtime() + breakSec * 1000L
-                postCompletionAlert("Focus complete!", "Enjoy a ${current.breakDurationMinutes}m mindful break.")
+                postCompletionAlert(
+                    "Round ${current.currentRound}/${current.totalRounds} complete!",
+                    "Enjoy a ${chosenBreakMin}m mindful break."
+                )
+                FocusGlanceWidgetProvider.requestRefresh(this)
                 startTicker()
             } else {
-                postCompletionAlert("Focus complete!", "${current.focusDurationMinutes}m session recorded.")
-                resetToIdle()
+                advanceAfterBreakOrFinish()
             }
         } else if (current.phase == TimerPhase.BREAK) {
-            postCompletionAlert("Break finished", "Ready for your next FocusFlow block.")
+            advanceAfterBreakOrFinish()
+        }
+    }
+
+    private fun advanceAfterBreakOrFinish() {
+        val current = FocusTimerStateHolder.state.value
+        if (current.currentRound < current.totalRounds) {
+            val nextRound = current.currentRound + 1
+            val totalSec = current.focusDurationMinutes * 60
+            FocusTimerStateHolder.update {
+                it.copy(
+                    phase = TimerPhase.FOCUSING,
+                    currentRound = nextRound,
+                    remainingSeconds = totalSec,
+                    totalPhaseSeconds = totalSec,
+                    distractionAttempts = 0,
+                    sessionStartedAtMs = System.currentTimeMillis(),
+                    pausedFromPhase = TimerPhase.FOCUSING
+                )
+            }
+            phaseTargetElapsedMs = SystemClock.elapsedRealtime() + totalSec * 1000L
+            postCompletionAlert("Round $nextRound/${current.totalRounds} started", "Stay steady and intentional.")
+            startSelectedAmbientSoundIfConfigured()
+            FocusGlanceWidgetProvider.requestRefresh(this)
+            startTicker()
+        } else {
+            postCompletionAlert("Focus cycle complete!", "All ${current.totalRounds} round(s) recorded.")
             resetToIdle()
         }
     }
@@ -233,6 +300,7 @@ class FocusTimerService : Service() {
 
     private fun resetToIdle() {
         tickerJob?.cancel()
+        AmbientAudioEngine.stop()
         val prev = FocusTimerStateHolder.state.value
         FocusTimerStateHolder.update {
             FocusTimerState(
@@ -241,10 +309,14 @@ class FocusTimerService : Service() {
                 goalLabel = prev.goalLabel,
                 focusDurationMinutes = prev.focusDurationMinutes,
                 breakDurationMinutes = prev.breakDurationMinutes,
+                longBreakMinutes = prev.longBreakMinutes,
+                currentRound = 1,
+                totalRounds = prev.totalRounds,
                 remainingSeconds = prev.focusDurationMinutes * 60,
                 totalPhaseSeconds = prev.focusDurationMinutes * 60
             )
         }
+        FocusGlanceWidgetProvider.requestRefresh(this)
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
@@ -370,6 +442,8 @@ class FocusTimerService : Service() {
 
         const val EXTRA_FOCUS_MINUTES = "extra_focus_minutes"
         const val EXTRA_BREAK_MINUTES = "extra_break_minutes"
+        const val EXTRA_LONG_BREAK_MINUTES = "extra_long_break_minutes"
+        const val EXTRA_ROUNDS = "extra_rounds"
         const val EXTRA_MODE = "extra_mode"
         const val EXTRA_GOAL_LABEL = "extra_goal_label"
 
@@ -381,12 +455,16 @@ class FocusTimerService : Service() {
             focusMinutes: Int,
             breakMinutes: Int,
             mode: FocusSessionMode,
-            goalLabel: String
+            goalLabel: String,
+            rounds: Int = 1,
+            longBreakMinutes: Int = 15
         ) {
             val intent = Intent(context, FocusTimerService::class.java).apply {
                 action = ACTION_START
                 putExtra(EXTRA_FOCUS_MINUTES, focusMinutes)
                 putExtra(EXTRA_BREAK_MINUTES, breakMinutes)
+                putExtra(EXTRA_LONG_BREAK_MINUTES, longBreakMinutes)
+                putExtra(EXTRA_ROUNDS, rounds)
                 putExtra(EXTRA_MODE, mode.name)
                 putExtra(EXTRA_GOAL_LABEL, goalLabel)
             }

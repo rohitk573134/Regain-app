@@ -36,13 +36,14 @@ FocusFlow explains each Android system permission before routing you to Settings
 
 ## 4. Feature Implementation Report
 
-- **Screen-Time Tracking**: Real `UsageStatsManager.queryEvents()` tracking synced into Room `usage_snapshots` for Daily, 7-Day Weekly, and 30-Day Monthly charts, launch counts, and category splits.
-- **App Blocking & Strict Mode**: Launchable app discovery via `<queries>`, instant Block/Unblock switches, temporary timed locks (`30m`/`1h`/`2h`), Productive Mode, and Strict Mode with breathing cooldown or SHA-256 hashed PIN protection.
+- **Screen-Time Tracking**: Real `UsageStatsManager.queryEvents()` tracking synced into Room `usage_snapshots` for Daily, 7-Day Weekly, and 30-Day Monthly charts, 24-hour peak distraction heatmap, 7-day trend sparkline, launch counts, category splits, and inline Quick-Limit bottom sheets.
+- **App Blocking & Mindful Friction**: Launchable app discovery via `<queries>`, instant Block/Unblock switches, temporary timed locks (`30m`/`1h`/`2h`), Productive Mode, Strict Mode (breathing cooldown or SHA-256 PIN), and configurable Mindful Launch Friction (`Breathing Pause`, `Intention Typing`, or `Mental Math`) with a 5-minute grace pass when Strict Mode is off.
 - **App Limits & Warnings**: Per-app daily time limits, live remaining time, and WorkManager periodic warning alerts at configurable thresholds.
-- **Focus & Pomodoro Studio**: Drift-free foreground `FocusTimerService` (`SystemClock.elapsedRealtime()`), Pomodoro / Deep Study / Custom modes, break timer, Pause/Resume/Finish notification controls, Allowed Apps during Focus, and session history.
+- **Focus Studio & Offline Ambient Soundscapes**: Drift-free foreground `FocusTimerService` (`SystemClock.elapsedRealtime()`), multi-round Pomodoro cycles (`1x`–`6x` with long break), Deep Study / Custom modes, live Pause/Resume/Finish controls, Allowed Apps during Focus, session history, and procedural DSP offline ambient soundscapes (`Brown Noise`, `Gentle Rain`, `Forest Breeze`) synthesized locally via `AudioTrack`.
+- **Home Screen Widget**: `FocusGlanceWidgetProvider` displaying live daily screen time, streak badge, active timer status, and one-tap deep-link launch straight into Focus Studio.
 - **Schedules**: Multiple recurring schedules with weekday bitmask, overnight time range support, Strict schedule lock, and `BootReceiver` persistence.
 - **Website Blocker & Notification Manager**: Local DNS `VpnService` with Blocklist & Allowlist, plus `NotificationListenerService` statistics, categorization, and Focus snoozing.
-- **Offline AI Coach, Streaks & Achievements**: Deterministic `OfflineAiCoachEngine` analyzing usage balance, focus completions, streaks, and distraction impulses; local challenges, companion growth stages, and JSON Backup/Restore via Storage Access Framework.
+- **Offline AI Coach, Streaks & Achievements**: Deterministic `OfflineAiCoachEngine` analyzing usage balance, peak distraction window, focus-to-screen ratio, focus completions, streaks, and distraction impulses; local challenges, companion growth stages, and JSON Backup/Restore via Storage Access Framework.
 
 ---
 
@@ -50,4 +51,4 @@ FocusFlow explains each Android system permission before routing you to Settings
 
 - **Cloud & Social Features Removed**: Login, subscriptions, payment gateways, cloud sync, and online multiplayer leaderboards are excluded by design; challenges and progress sharing operate locally via Android Sharesheet and SAF JSON export.
 - **No Reference APK Provided**: Built independently from Regain's core productivity feature set because no reference APK binary was attached in the workspace.
-- **On-Device Physical Testing**: Compiled, signed, and verified via unit + Robolectric + Compose UI tests (`9/9` passing) in the cloud build container; live `adb` installation onto a physical device is left to the user or Streaming Android Emulator.
+- **On-Device Physical Testing**: Compiled, signed, and verified via 16/16 unit + Robolectric + Compose UI tests (`gradle :app:testDebugUnitTest`) and `apksigner verify` in the cloud build container; live `adb` installation onto a physical device is left to the user or Streaming Android Emulator.

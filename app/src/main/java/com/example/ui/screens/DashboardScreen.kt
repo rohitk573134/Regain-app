@@ -40,7 +40,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -48,6 +50,8 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.R
@@ -61,8 +65,11 @@ import com.example.ui.MainUiState
 import com.example.ui.components.AppIconBadge
 import com.example.ui.components.PermissionActionCard
 import com.example.ui.components.ScreenTimeRingGauge
+import com.example.ui.components.SevenDaySparkline
 import com.example.ui.theme.JetBrainsMonoFamily
+import java.text.SimpleDateFormat
 import java.util.Calendar
+import java.util.Locale
 
 @Composable
 fun DashboardScreen(
@@ -83,6 +90,15 @@ fun DashboardScreen(
     val activeSchedules = uiState.schedules.filter { ScheduleEvaluator.isScheduleActiveNow(it, Calendar.getInstance()) }
     val focusGoalMin = uiState.preferences.dailyFocusGoalMinutes
     val focusDoneMin = uiState.todayGoal?.focusCompletedMinutes ?: 0
+    val studyDoneMin = uiState.todayGoal?.studyCompletedMinutes ?: 0
+    val sevenDayTotals = remember(uiState.weekUsage) {
+        val grouped = uiState.weekUsage.groupBy { it.dateKey }.mapValues { (_, list) -> list.sumOf { it.totalMinutes } }
+        val fmt = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+        (6 downTo 0).map { offset ->
+            val cal = Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, -offset) }
+            grouped[fmt.format(cal.time)] ?: 0
+        }
+    }
 
     Box(
         modifier = Modifier.fillMaxSize(),
@@ -104,7 +120,8 @@ fun DashboardScreen(
                     Column {
                         Text(
                             text = "FocusFlow",
-                            style = MaterialTheme.typography.headlineLarge
+                            style = MaterialTheme.typography.headlineLarge,
+                            modifier = Modifier.semantics { heading() }
                         )
                         Surface(
                             color = MaterialTheme.colorScheme.primaryContainer,
@@ -123,7 +140,9 @@ fun DashboardScreen(
                         Surface(
                             color = MaterialTheme.colorScheme.tertiaryContainer,
                             shape = CircleShape,
-                            modifier = Modifier.clickable { onNavigateToCoach() }
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clickable { onNavigateToCoach() }
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
@@ -146,7 +165,9 @@ fun DashboardScreen(
                         Surface(
                             color = MaterialTheme.colorScheme.secondaryContainer,
                             shape = CircleShape,
-                            modifier = Modifier.clickable { onNavigateToCoach() }
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clickable { onNavigateToCoach() }
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
@@ -316,6 +337,57 @@ fun DashboardScreen(
                             progress = { focusRatio },
                             modifier = Modifier.fillMaxWidth().height(8.dp).clip(CircleShape)
                         )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "Study: ${studyDoneMin}m / ${uiState.preferences.dailyStudyGoalMinutes}m",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = "7d Focus Balance: ${uiState.coachBriefing.focusToScreenRatioPct}%",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 7-Day Screen-Time Trend Sparkline
+            item {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                    shape = MaterialTheme.shapes.large,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onNavigateToInsights() }
+                        .testTag("dashboard_trend_card")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("7-Day Screen Trend", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                            Text(
+                                text = "Peak: ${uiState.coachBriefing.peakDistractionWindow}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        SevenDaySparkline(
+                            dailyMinutes = sevenDayTotals,
+                            goalMinutes = uiState.preferences.dailyScreenGoalMinutes
+                        )
                     }
                 }
             }
@@ -390,8 +462,13 @@ fun DashboardScreen(
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Spacer(modifier = Modifier.width(4.dp))
+                                val mascotMood = when {
+                                    uiState.coachBriefing.scoreOutOf100 >= 80 -> "Thriving"
+                                    uiState.coachBriefing.scoreOutOf100 >= 55 -> "Steady"
+                                    else -> "Needs Pause"
+                                }
                                 Text(
-                                    text = "Offline AI Coach • Score ${uiState.coachBriefing.scoreOutOf100}/100",
+                                    text = "Coach • ${uiState.coachBriefing.scoreOutOf100}/100 • $mascotMood",
                                     style = MaterialTheme.typography.labelLarge,
                                     color = MaterialTheme.colorScheme.onSecondaryContainer
                                 )

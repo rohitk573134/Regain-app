@@ -63,6 +63,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.domain.FrictionMode
 import com.example.domain.OfflineAiCoachEngine
 import com.example.service.PermissionChecker
 import com.example.ui.MainUiState
@@ -83,6 +84,7 @@ fun CoachAndSettingsScreen(
     onSetThemeMode: (ThemeMode) -> Unit,
     onUpdateGoals: (screenMin: Int, focusMin: Int, studyMin: Int) -> Unit,
     onSetStrictMode: (enabled: Boolean, cooldownSec: Int?, pin: String?) -> Unit,
+    onSetFrictionMode: (FrictionMode) -> Unit = {},
     onExportBackup: () -> Unit,
     onImportBackup: () -> Unit,
     onRequestNotificationsPerm: () -> Unit,
@@ -187,6 +189,7 @@ fun CoachAndSettingsScreen(
                     },
                     onOpenPinSetup = { showPinSetupDialog = true },
                     onUpdateStrictCooldown = { sec -> onSetStrictMode(uiState.preferences.strictModeEnabled, sec, null) },
+                    onSetFrictionMode = onSetFrictionMode,
                     onExportBackup = onExportBackup,
                     onImportBackup = onImportBackup,
                     onRequestNotificationsPerm = onRequestNotificationsPerm
@@ -248,11 +251,27 @@ private fun CoachTabContent(
                         color = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f),
                         shape = MaterialTheme.shapes.medium
                     ) {
-                        Text(
-                            text = briefing.weeklySummary,
-                            style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.padding(12.dp)
-                        )
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = briefing.weeklySummary,
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = "Peak window: ${briefing.peakDistractionWindow}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                Text(
+                                    text = "Focus balance: ${briefing.focusToScreenRatioPct}%",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
                     }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -363,6 +382,7 @@ private fun SettingsTabContent(
     onRequestToggleStrict: (Boolean) -> Unit,
     onOpenPinSetup: () -> Unit,
     onUpdateStrictCooldown: (Int) -> Unit,
+    onSetFrictionMode: (FrictionMode) -> Unit,
     onExportBackup: () -> Unit,
     onImportBackup: () -> Unit,
     onRequestNotificationsPerm: () -> Unit
@@ -474,6 +494,35 @@ private fun SettingsTabContent(
                             if (uiState.preferences.strictModePinHash.isEmpty()) "Set Strict Mode PIN (Optional)"
                             else "Update / Clear Strict Mode PIN"
                         )
+                    }
+                }
+            }
+        }
+
+        // Mindful App-Launch Friction
+        item {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                shape = MaterialTheme.shapes.large
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Mindful Launch Friction", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text(
+                        text = uiState.preferences.frictionMode.description,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                        FrictionMode.entries.forEachIndexed { idx, mode ->
+                            SegmentedButton(
+                                selected = uiState.preferences.frictionMode == mode,
+                                onClick = { onSetFrictionMode(mode) },
+                                shape = SegmentedButtonDefaults.itemShape(index = idx, count = FrictionMode.entries.size),
+                                modifier = Modifier.testTag("friction_mode_${mode.name.lowercase()}")
+                            ) {
+                                Text(mode.label, maxLines = 1)
+                            }
+                        }
                     }
                 }
             }

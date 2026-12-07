@@ -21,6 +21,8 @@ data class CoachBriefing(
     val weeklySummary: String,
     val suggestedFocusMinutes: Int,
     val topDistractorName: String?,
+    val peakDistractionWindow: String,
+    val focusToScreenRatioPct: Int,
     val recommendations: List<CoachRecommendation>
 )
 
@@ -33,7 +35,8 @@ object OfflineAiCoachEngine {
         sessions: List<FocusSessionEntity>,
         rules: List<AppRuleEntity>,
         distractionsToday: List<DistractionEventEntity>,
-        hourOfDay: Int
+        hourOfDay: Int,
+        hourlyUsage: List<HourlyUsageBucket> = emptyList()
     ): CoachBriefing {
         val greeting = when (hourOfDay) {
             in 5..11 -> "Good morning, mindful builder"
@@ -148,6 +151,20 @@ object OfflineAiCoachEngine {
             }
         }
 
+        val peakBucket = hourlyUsage.maxByOrNull { it.totalMinutes }?.takeIf { it.totalMinutes > 0 }
+        val peakWindow = if (peakBucket != null) {
+            val h1 = ScheduleEvaluator.formatMinutesOfDay(peakBucket.hourOfDay * 60)
+            val h2 = ScheduleEvaluator.formatMinutesOfDay(((peakBucket.hourOfDay + 1) % 24) * 60)
+            "$h1 – $h2 (${peakBucket.totalMinutes}m)"
+        } else {
+            "Balanced across day"
+        }
+
+        val totalTrackedAndFocused = weekTotalMin + totalFocusMin7d
+        val focusRatioPct = if (totalTrackedAndFocused > 0) {
+            ((totalFocusMin7d * 100f) / totalTrackedAndFocused.toFloat()).toInt().coerceIn(0, 100)
+        } else 0
+
         return CoachBriefing(
             greeting = greeting,
             scoreOutOf100 = score,
@@ -155,6 +172,8 @@ object OfflineAiCoachEngine {
             weeklySummary = weeklySummary,
             suggestedFocusMinutes = suggestedFocus,
             topDistractorName = topDistractor?.appName,
+            peakDistractionWindow = peakWindow,
+            focusToScreenRatioPct = focusRatioPct,
             recommendations = recommendations
         )
     }

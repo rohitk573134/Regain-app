@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,19 +16,28 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -35,23 +45,29 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.data.local.entity.AppCategory
 import com.example.data.local.entity.UsageSnapshotEntity
 import com.example.data.repository.FocusFlowRepository
 import com.example.domain.AppCatalogHelper
+import com.example.domain.InstalledAppInfo
 import com.example.domain.OfflineAiCoachEngine
 import com.example.service.PermissionChecker
 import com.example.ui.MainUiState
 import com.example.ui.components.AppIconBadge
 import com.example.ui.components.ChartBarPoint
+import com.example.ui.components.HourlyHeatmapChart
 import com.example.ui.components.PermissionActionCard
+import com.example.ui.components.StrictModeUnlockDialog
 import com.example.ui.components.UsageBarChart
 import com.example.ui.theme.JetBrainsMonoFamily
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Locale
+import kotlin.math.roundToInt
 
 private enum class UsagePeriod(val label: String) {
     DAILY("Daily"),
@@ -59,16 +75,24 @@ private enum class UsagePeriod(val label: String) {
     MONTHLY("30 Days")
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun InsightsScreen(
     uiState: MainUiState,
     catalogHelper: AppCatalogHelper,
+    isRelaxingLocked: () -> Boolean = { false },
+    onVerifyStrictPin: suspend (String) -> Boolean = { true },
     onRefreshUsage: () -> Unit,
-    onOpenAppLimits: () -> Unit
+    onOpenAppLimits: () -> Unit,
+    onSetAppBlocked: (InstalledAppInfo, Boolean) -> Unit = { _, _ -> },
+    onSetAppTempBlock: (InstalledAppInfo, Int) -> Unit = { _, _ -> },
+    onSetAppDailyLimit: (InstalledAppInfo, Int, Int) -> Unit = { _, _, _ -> }
 ) {
     val context = LocalContext.current
     var selectedPeriod by remember { mutableIntStateOf(0) }
     val period = UsagePeriod.entries[selectedPeriod]
+    var selectedUsageForSheet by remember { mutableStateOf<UsageSnapshotEntity?>(null) }
+    var pendingStrictAction by remember { mutableStateOf<(() -> Unit)?>(null) }
 
     val chartPoints = remember(period, uiState.weekUsage, uiState.monthUsage) {
         val days = when (period) {
@@ -112,9 +136,140 @@ fun InsightsScreen(
             .entries.sortedByDescending { it.value }
     }
 
+    if (pendingStrictAction != null) {
+        StrictModeUnlockDialog(
+            hasPin = uiState.preferences.strictModePinHash.isNotEmpty(),
+            cooldownSeconds = uiState.preferences.strictModeCooldownSeconds,
+            onVerifyPin = onVerifyStrictPin,
+            onConfirmed = {
+                pendingStrictAction?.invoke()
+                pendingStrictAction = null
+            },
+            onDismiss = { pendingStrictAction = null }
+        )
+    }
+
+    selectedUsageForSheet?.let { snapshot ->
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        val rule = uiState.appRules.firstOrNull { it.packageName == snapshot.packageName }
+        val targetApp = uiState.installedApps.firstOrNull { it.packageName == snapshot.packageName }
+            ?: InstalledAppInfo(
+                packageName = snapshot.packageName,
+                appName = snapshot.appName,
+                category = runCatching { AppCategory.valueOf(snapshot.category) }.getOrDefault(AppCategory.OTHER)
+            )
+        var limitSlider by remember(snapshot.packageName, rule?.dailyLimitMinutes) {
+            mutableFloatStateOf((rule?.dailyLimitMinutes ?: 0).toFloat())
+        }
+        val runGuarded: (Boolean, () -> Unit) -> Unit = { relaxing, block ->
+            if (relaxing && isRelaxingLocked()) {
+                pendingStrictAction = block
+            } else {
+                block()
+            }
+        }
+
+        ModalBottomSheet(
+            onDismissRequest = { selectedUsageForSheet = null },
+            sheetState = sheetState,
+            modifier = Modifier.testTag("insights_quick_limit_sheet")
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    AppIconBadge(snapshot.packageName, snapshot.appName, catalogHelper, size = 44.dp)
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(snapshot.appName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Text(
+                            "${OfflineAiCoachEngine.formatDuration(snapshot.totalMinutes)} used • ${snapshot.launchCount} opens",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Block App Immediately", style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            "Pauses launches until unblocked",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = rule?.isBlocked == true,
+                        onCheckedChange = { checked ->
+                            runGuarded(!checked) {
+                                onSetAppBlocked(targetApp, checked)
+                            }
+                        },
+                        modifier = Modifier.testTag("insights_sheet_block_switch")
+                    )
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("Daily Usage Limit", style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            text = if (limitSlider.roundToInt() == 0) "Unlimited" else "${limitSlider.roundToInt()} min/day",
+                            style = MaterialTheme.typography.labelLarge.copy(fontFamily = JetBrainsMonoFamily),
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    Slider(
+                        value = limitSlider,
+                        onValueChange = { limitSlider = it },
+                        valueRange = 0f..180f,
+                        steps = 11
+                    )
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedButton(
+                        onClick = {
+                            onSetAppTempBlock(targetApp, 60)
+                            selectedUsageForSheet = null
+                        },
+                        modifier = Modifier.weight(1f).height(48.dp)
+                    ) {
+                        Text("Lock 1h")
+                    }
+                    Button(
+                        onClick = {
+                            val nextLimit = limitSlider.roundToInt()
+                            val prevLimit = rule?.dailyLimitMinutes ?: 0
+                            val relaxing = (nextLimit == 0 && prevLimit > 0) || (prevLimit > 0 && nextLimit > prevLimit)
+                            runGuarded(relaxing) {
+                                onSetAppDailyLimit(targetApp, nextLimit, rule?.warningThresholdPct ?: 80)
+                                selectedUsageForSheet = null
+                            }
+                        },
+                        modifier = Modifier.weight(1f).height(48.dp).testTag("insights_sheet_save_limit")
+                    ) {
+                        Text("Save Limit")
+                    }
+                }
+            }
+        }
+    }
+
     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         LazyColumn(
-            modifier = Modifier.widthIn(max = 720.dp).fillMaxSize(),
+            modifier = Modifier
+                .widthIn(max = 720.dp)
+                .fillMaxSize()
+                .testTag("insights_list"),
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
@@ -124,7 +279,11 @@ fun InsightsScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Usage & History", style = MaterialTheme.typography.headlineLarge)
+                    Text(
+                        "Usage & History",
+                        style = MaterialTheme.typography.headlineLarge,
+                        modifier = Modifier.semantics { heading() }
+                    )
                     FilterChip(
                         selected = false,
                         onClick = onRefreshUsage,
@@ -210,6 +369,30 @@ fun InsightsScreen(
                 }
             }
 
+            item {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                    shape = MaterialTheme.shapes.large,
+                    modifier = Modifier.testTag("insights_hourly_heatmap_card")
+                ) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Today's Hourly Heatmap", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            Text(
+                                text = uiState.coachBriefing.peakDistractionWindow,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.tertiary
+                            )
+                        }
+                        HourlyHeatmapChart(hourlyBuckets = uiState.hourlyUsage)
+                    }
+                }
+            }
+
             if (categoryTotals.isNotEmpty()) {
                 item {
                     Card(
@@ -246,11 +429,18 @@ fun InsightsScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("App Breakdown", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Column {
+                        Text("App Breakdown", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Text(
+                            "Tap any app for quick block or limit",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                     FilterChip(
                         selected = false,
                         onClick = onOpenAppLimits,
-                        label = { Text("Manage Limits") },
+                        label = { Text("Manage All") },
                         modifier = Modifier.testTag("insights_manage_limits")
                     )
                 }
@@ -276,7 +466,11 @@ fun InsightsScreen(
                     val ratio = (item.totalMinutes.toFloat() / totalMinutes.coerceAtLeast(1).toFloat()).coerceIn(0f, 1f)
                     Card(
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-                        shape = MaterialTheme.shapes.medium
+                        shape = MaterialTheme.shapes.medium,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { selectedUsageForSheet = item }
+                            .testTag("insights_app_row_${item.packageName}")
                     ) {
                         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -285,8 +479,15 @@ fun InsightsScreen(
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(item.appName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                                     Text(
-                                        text = "${item.launchCount} launches" +
-                                            if (rule != null && rule.dailyLimitMinutes > 0) " • Limit ${rule.dailyLimitMinutes}m" else "",
+                                        text = buildString {
+                                            append("${item.launchCount} launches")
+                                            if (rule != null && rule.dailyLimitMinutes > 0) {
+                                                append(" • Limit ${rule.dailyLimitMinutes}m")
+                                            }
+                                            if (rule?.isBlocked == true) {
+                                                append(" • Blocked")
+                                            }
+                                        },
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )

@@ -5,9 +5,12 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.domain.AmbientSoundscape
+import com.example.domain.FrictionMode
 import com.example.ui.theme.ThemeMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -34,7 +37,12 @@ data class UserPreferencesState(
     val focusPoints: Int = 0,
     val currentStreak: Int = 0,
     val longestStreak: Int = 0,
-    val lastActiveDateKey: String = ""
+    val lastActiveDateKey: String = "",
+    val ambientSoundscape: AmbientSoundscape = AmbientSoundscape.OFF,
+    val ambientVolume: Float = 0.45f,
+    val frictionMode: FrictionMode = FrictionMode.BREATHE,
+    val pomodoroRoundsTarget: Int = 4,
+    val longBreakMinutes: Int = 15
 )
 
 class UserPreferencesRepository(private val context: Context) {
@@ -58,11 +66,20 @@ class UserPreferencesRepository(private val context: Context) {
         val CURRENT_STREAK = intPreferencesKey("current_streak")
         val LONGEST_STREAK = intPreferencesKey("longest_streak")
         val LAST_ACTIVE_DATE = stringPreferencesKey("last_active_date_key")
+        val AMBIENT_SOUND = stringPreferencesKey("ambient_soundscape")
+        val AMBIENT_VOLUME = floatPreferencesKey("ambient_volume")
+        val FRICTION_MODE = stringPreferencesKey("friction_mode")
+        val POMODORO_ROUNDS = intPreferencesKey("pomodoro_rounds_target")
+        val LONG_BREAK_MIN = intPreferencesKey("long_break_minutes")
     }
 
     val preferencesFlow: Flow<UserPreferencesState> = context.focusFlowDataStore.data.map { prefs ->
         val themeName = prefs[Keys.THEME_MODE] ?: ThemeMode.SYSTEM.name
         val theme = runCatching { ThemeMode.valueOf(themeName) }.getOrDefault(ThemeMode.SYSTEM)
+        val soundName = prefs[Keys.AMBIENT_SOUND] ?: AmbientSoundscape.OFF.name
+        val sound = runCatching { AmbientSoundscape.valueOf(soundName) }.getOrDefault(AmbientSoundscape.OFF)
+        val frictionName = prefs[Keys.FRICTION_MODE] ?: FrictionMode.BREATHE.name
+        val friction = runCatching { FrictionMode.valueOf(frictionName) }.getOrDefault(FrictionMode.BREATHE)
         UserPreferencesState(
             themeMode = theme,
             onboardingCompleted = prefs[Keys.ONBOARDING_COMPLETED] ?: false,
@@ -81,7 +98,12 @@ class UserPreferencesRepository(private val context: Context) {
             focusPoints = prefs[Keys.FOCUS_POINTS] ?: 0,
             currentStreak = prefs[Keys.CURRENT_STREAK] ?: 0,
             longestStreak = prefs[Keys.LONGEST_STREAK] ?: 0,
-            lastActiveDateKey = prefs[Keys.LAST_ACTIVE_DATE] ?: ""
+            lastActiveDateKey = prefs[Keys.LAST_ACTIVE_DATE] ?: "",
+            ambientSoundscape = sound,
+            ambientVolume = prefs[Keys.AMBIENT_VOLUME] ?: 0.45f,
+            frictionMode = friction,
+            pomodoroRoundsTarget = prefs[Keys.POMODORO_ROUNDS] ?: 4,
+            longBreakMinutes = prefs[Keys.LONG_BREAK_MIN] ?: 15
         )
     }
 
@@ -146,6 +168,24 @@ class UserPreferencesRepository(private val context: Context) {
 
     suspend fun setHapticsEnabled(enabled: Boolean) {
         context.focusFlowDataStore.edit { it[Keys.HAPTICS_ENABLED] = enabled }
+    }
+
+    suspend fun setAmbientSoundscape(soundscape: AmbientSoundscape, volume: Float? = null) {
+        context.focusFlowDataStore.edit { prefs ->
+            prefs[Keys.AMBIENT_SOUND] = soundscape.name
+            if (volume != null) prefs[Keys.AMBIENT_VOLUME] = volume.coerceIn(0f, 1f)
+        }
+    }
+
+    suspend fun setFrictionMode(mode: FrictionMode) {
+        context.focusFlowDataStore.edit { it[Keys.FRICTION_MODE] = mode.name }
+    }
+
+    suspend fun setPomodoroCycleConfig(roundsTarget: Int, longBreakMinutes: Int) {
+        context.focusFlowDataStore.edit {
+            it[Keys.POMODORO_ROUNDS] = roundsTarget.coerceIn(1, 8)
+            it[Keys.LONG_BREAK_MIN] = longBreakMinutes.coerceIn(5, 45)
+        }
     }
 
     suspend fun recordFocusCompletion(earnedPoints: Int, todayKey: String, yesterdayKey: String) {

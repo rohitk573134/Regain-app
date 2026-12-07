@@ -19,7 +19,11 @@ import com.example.data.local.entity.WebsiteListType
 import com.example.data.local.entity.WebsiteRuleEntity
 import com.example.data.preferences.UserPreferencesState
 import com.example.data.repository.FocusFlowRepository
+import com.example.domain.AmbientAudioEngine
+import com.example.domain.AmbientSoundscape
 import com.example.domain.CoachBriefing
+import com.example.domain.FrictionMode
+import com.example.domain.HourlyUsageBucket
 import com.example.domain.InstalledAppInfo
 import com.example.domain.OfflineAiCoachEngine
 import com.example.service.FocusTimerService
@@ -31,6 +35,7 @@ import com.example.service.PermissionStatusSnapshot
 import com.example.service.TimerPhase
 import com.example.service.VpnBlockerStatus
 import com.example.ui.theme.ThemeMode
+import com.example.widget.FocusGlanceWidgetProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -56,6 +61,7 @@ data class MainUiState(
     val notificationAppStats: List<NotificationAppStat> = emptyList(),
     val todayGoal: GoalProgressEntity? = null,
     val achievements: List<AchievementEntity> = emptyList(),
+    val hourlyUsage: List<HourlyUsageBucket> = emptyList(),
     val coachBriefing: CoachBriefing = OfflineAiCoachEngine.generateBriefing(
         prefs = UserPreferencesState(),
         todayUsage = emptyList(),
@@ -66,6 +72,7 @@ data class MainUiState(
         hourOfDay = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
     ),
     val timerState: FocusTimerState = FocusTimerState(),
+    val activeAmbientSound: AmbientSoundscape = AmbientSoundscape.OFF,
     val vpnRunning: Boolean = false,
     val vpnBlockedCount: Int = 0,
     val snackbarMessage: String? = null
@@ -78,6 +85,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val permissionsFlow = MutableStateFlow(PermissionChecker.checkAll(app))
     private val installedAppsFlow = MutableStateFlow<List<InstalledAppInfo>>(emptyList())
+    private val hourlyUsageFlow = MutableStateFlow<List<HourlyUsageBucket>>(emptyList())
     private val snackbarFlow = MutableStateFlow<String?>(null)
 
     private val todayKey = FocusFlowRepository.todayDateKey()
@@ -118,17 +126,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         FocusTimerStateHolder.state,
         VpnBlockerStatus.isRunning,
         VpnBlockerStatus.blockedQueryCount,
+        AmbientAudioEngine.currentSound,
         snackbarFlow
-    ) { timer, vpnRun, vpnCount, snack ->
-        LiveBundle(timer, vpnRun, vpnCount, snack)
+    ) { timer, vpnRun, vpnCount, activeAmbient, snack ->
+        LiveBundle(timer, vpnRun, vpnCount, activeAmbient, snack)
     }
 
     val uiState: StateFlow<MainUiState> = combine(
         coreDataFlow,
         usageAndSessionsFlow,
         extrasFlow,
-        liveServicesFlow
-    ) { core, usage, extras, live ->
+        liveServicesFlow,
+        hourlyUsageFlow
+    ) { core, usage, extras, live, hourly ->
         val briefing = OfflineAiCoachEngine.generateBriefing(
             prefs = core.prefs,
             todayUsage = usage.today,
@@ -136,7 +146,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             sessions = usage.sessions,
             rules = core.rules,
             distractionsToday = usage.distractions,
-            hourOfDay = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+            hourOfDay = Calendar.getInstance().get(Calendar.HOUR_OF_DAY),
+            hourlyUsage = hourly
         )
         MainUiState(
             preferences = core.prefs,
@@ -154,8 +165,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             notificationAppStats = extras.notifStats,
             todayGoal = extras.goal,
             achievements = extras.achievements,
+            hourlyUsage = hourly,
             coachBriefing = briefing,
             timerState = live.timer,
+            activeAmbientSound = live.activeAmbientSound,
             vpnRunning = live.vpnRunning,
             vpnBlockedCount = live.vpnBlockedCount,
             snackbarMessage = live.snackbar
@@ -178,7 +191,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             repository.ensureTodayGoalRow()
             if (perms.usageAccessGranted) {
                 app.usageStatsTracker.syncRecentUsage(daysBack = 7)
+                hourlyUsageFlow.value = app.usageStatsTracker.getTodayHourlyUsage()
             }
+            FocusGlanceWidgetProvider.requestRefresh(app)
         }
     }
 
@@ -209,6 +224,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun updateGoals(screenGoalMin: Int, focusGoalMin: Int, studyGoalMin: Int) {
         viewModelScope.launch {
             repository.updateGoals(screenGoalMin, focusGoalMin, studyGoalMin)
+            FocusGlanceWidgetProvider.requestRefresh(app)
             postMessage("Daily goals updated.")
         }
     }
@@ -243,6 +259,50 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { repository.setHapticsEnabled(enabled) }
     }
 
+    fun setFrictionMode(mode: FrictionMode) {
+        viewModelScope.launch {
+            repository.setFrictionMode(mode)
+            postMessage("Launch friction set to ${mode.label}.")
+        }
+    }
+
+    fun setAmbientSoundscape(soundscape: AmbientSoundscape) {
+        viewModelScope.launch {
+            val vol = uiState.value.preferences.ambientVolume
+            repository.setAmbientSoundscape(soundscape, vol)
+            if (soundscape == AmbientSoundscape.OFF) {
+                AmbientAudioEngine.stop()
+            } else if (uiState.value.timerState.phase == TimerPhase.FOCUSING ||
+                AmbientAudioEngine.currentSound.value != AmbientSoundscape.OFF
+            ) {
+                AmbientAudioEngine.start(soundscape, vol)
+            }
+        }
+    }
+
+    fun toggleAmbientPreview(soundscape: AmbientSoundscape) {
+        if (soundscape == AmbientSoundscape.OFF || AmbientAudioEngine.currentSound.value == soundscape) {
+            AmbientAudioEngine.stop()
+        } else {
+            val vol = uiState.value.preferences.ambientVolume
+            AmbientAudioEngine.start(soundscape, vol)
+        }
+    }
+
+    fun setAmbientVolume(volume: Float) {
+        val clamped = volume.coerceIn(0f, 1f)
+        AmbientAudioEngine.setVolume(clamped)
+        viewModelScope.launch {
+            repository.setAmbientSoundscape(uiState.value.preferences.ambientSoundscape, clamped)
+        }
+    }
+
+    fun setPomodoroCycleConfig(roundsTarget: Int, longBreakMinutes: Int) {
+        viewModelScope.launch {
+            repository.setPomodoroCycleConfig(roundsTarget, longBreakMinutes)
+        }
+    }
+
     fun toggleAppBlocked(appInfo: InstalledAppInfo, blocked: Boolean) {
         viewModelScope.launch {
             val existing = uiState.value.appRules.firstOrNull { it.packageName == appInfo.packageName }
@@ -252,6 +312,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 category = appInfo.category.name
             )).copy(isBlocked = blocked)
             repository.upsertAppRule(updated)
+            FocusGlanceWidgetProvider.requestRefresh(app)
             postMessage(if (blocked) "${appInfo.appName} blocked." else "${appInfo.appName} unblocked.")
         }
     }
@@ -266,6 +327,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 category = appInfo.category.name
             )).copy(blockUntilEpochMs = until)
             repository.upsertAppRule(updated)
+            FocusGlanceWidgetProvider.requestRefresh(app)
             postMessage(
                 if (durationMinutes > 0) "${appInfo.appName} locked for ${durationMinutes}m."
                 else "Temporary lock cleared."
@@ -285,6 +347,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 warningThresholdPct = warningPct.coerceIn(50, 95)
             )
             repository.upsertAppRule(updated)
+            FocusGlanceWidgetProvider.requestRefresh(app)
             postMessage(
                 if (limitMinutes > 0) "${appInfo.appName} limit set to ${limitMinutes}m/day."
                 else "Daily limit removed for ${appInfo.appName}."
@@ -340,12 +403,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         focusMinutes: Int,
         breakMinutes: Int,
         mode: FocusSessionMode,
-        goalLabel: String
+        goalLabel: String,
+        rounds: Int = uiState.value.preferences.pomodoroRoundsTarget,
+        longBreakMinutes: Int = uiState.value.preferences.longBreakMinutes
     ) {
         viewModelScope.launch {
             repository.updateTimerDefaults(focusMinutes, breakMinutes)
+            repository.setPomodoroCycleConfig(rounds, longBreakMinutes)
         }
-        FocusTimerService.start(app, focusMinutes, breakMinutes, mode, goalLabel)
+        FocusTimerService.start(
+            context = app,
+            focusMinutes = focusMinutes,
+            breakMinutes = breakMinutes,
+            mode = mode,
+            goalLabel = goalLabel,
+            rounds = rounds,
+            longBreakMinutes = longBreakMinutes
+        )
     }
 
     fun pauseTimer() = FocusTimerService.sendAction(app, FocusTimerService.ACTION_PAUSE)
@@ -441,6 +515,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val timer: FocusTimerState,
         val vpnRunning: Boolean,
         val vpnBlockedCount: Int,
+        val activeAmbientSound: AmbientSoundscape,
         val snackbar: String?
     )
 }

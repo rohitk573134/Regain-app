@@ -17,6 +17,8 @@ import com.example.data.local.entity.WebsiteListType
 import com.example.data.local.entity.WebsiteRuleEntity
 import com.example.data.preferences.UserPreferencesRepository
 import com.example.data.preferences.UserPreferencesState
+import com.example.domain.AmbientSoundscape
+import com.example.domain.FrictionMode
 import com.example.ui.theme.ThemeMode
 import kotlinx.coroutines.flow.Flow
 import java.text.SimpleDateFormat
@@ -97,6 +99,14 @@ class FocusFlowRepository(
     suspend fun setWebsiteBlockerEnabled(enabled: Boolean) = prefsRepo.setWebsiteBlockerEnabled(enabled)
     suspend fun setNotificationBatchingEnabled(enabled: Boolean) = prefsRepo.setNotificationBatchingEnabled(enabled)
     suspend fun setHapticsEnabled(enabled: Boolean) = prefsRepo.setHapticsEnabled(enabled)
+
+    suspend fun setAmbientSoundscape(soundscape: AmbientSoundscape, volume: Float? = null) =
+        prefsRepo.setAmbientSoundscape(soundscape, volume)
+
+    suspend fun setFrictionMode(mode: FrictionMode) = prefsRepo.setFrictionMode(mode)
+
+    suspend fun setPomodoroCycleConfig(roundsTarget: Int, longBreakMinutes: Int) =
+        prefsRepo.setPomodoroCycleConfig(roundsTarget, longBreakMinutes)
 
     suspend fun upsertAppRule(rule: AppRuleEntity) {
         database.appRuleDao().upsertRule(rule)

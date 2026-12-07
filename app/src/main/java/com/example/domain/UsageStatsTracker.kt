@@ -23,6 +23,11 @@ data class AppUsageSummary(
     val category: String
 )
 
+data class HourlyUsageBucket(
+    val hourOfDay: Int,
+    val totalMinutes: Int
+)
+
 class UsageStatsTracker(
     private val context: Context,
     private val catalogHelper: AppCatalogHelper,
@@ -97,6 +102,51 @@ class UsageStatsTracker(
         }
         val today = repository.getUsageForDateOnce(FocusFlowRepository.todayDateKey())
         today.firstOrNull { it.packageName == packageName }?.totalMinutes ?: 0
+    }
+
+    suspend fun getTodayHourlyUsage(): List<HourlyUsageBucket> = withContext(Dispatchers.IO) {
+        val emptyBuckets = (0..23).map { HourlyUsageBucket(it, 0) }
+        if (!hasUsageAccess()) return@withContext emptyBuckets
+        val usm = context.getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager
+            ?: return@withContext emptyBuckets
+
+        val cal = Calendar.getInstance().apply {
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        val startMs = cal.timeInMillis
+        val endMs = System.currentTimeMillis()
+        val hourlyMs = LongArray(24)
+        val activeStartByPkg = HashMap<String, Long>()
+        val events = usm.queryEvents(startMs, endMs)
+        val event = UsageEvents.Event()
+        val tmpCal = Calendar.getInstance()
+
+        while (events.hasNextEvent()) {
+            events.getNextEvent(event)
+            val pkg = event.packageName ?: continue
+            if (pkg == context.packageName) continue
+            when (event.eventType) {
+                UsageEvents.Event.ACTIVITY_RESUMED -> {
+                    if (!activeStartByPkg.containsKey(pkg)) {
+                        activeStartByPkg[pkg] = event.timeStamp
+                    }
+                }
+                UsageEvents.Event.ACTIVITY_PAUSED, UsageEvents.Event.ACTIVITY_STOPPED -> {
+                    val began = activeStartByPkg.remove(pkg) ?: continue
+                    if (event.timeStamp > began) {
+                        tmpCal.timeInMillis = began
+                        val hr = tmpCal.get(Calendar.HOUR_OF_DAY).coerceIn(0, 23)
+                        hourlyMs[hr] += (event.timeStamp - began)
+                    }
+                }
+            }
+        }
+        (0..23).map { hr ->
+            HourlyUsageBucket(hr, (hourlyMs[hr] / 60_000L).toInt())
+        }
     }
 
     private data class MutableAppStat(var totalMs: Long = 0L, var launches: Int = 0, var activeStartMs: Long = 0L)

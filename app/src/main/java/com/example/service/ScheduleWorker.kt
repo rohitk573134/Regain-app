@@ -51,6 +51,7 @@ class ScheduleWorker(
                 }
             }
         }
+        com.example.widget.FocusGlanceWidgetProvider.requestRefresh(applicationContext)
         return Result.success()
     }
 }
