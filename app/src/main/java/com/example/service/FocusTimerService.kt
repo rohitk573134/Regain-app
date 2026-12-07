@@ -1,0 +1,405 @@
+package com.example.service
+
+import android.app.Notification
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.os.Build
+import android.os.IBinder
+import android.os.SystemClock
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
+import androidx.core.app.NotificationCompat
+import com.example.FocusFlowApplication
+import com.example.MainActivity
+import com.example.R
+import com.example.data.local.entity.FocusSessionEntity
+import com.example.data.local.entity.FocusSessionMode
+import com.example.data.local.entity.FocusSessionStatus
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+
+enum class TimerPhase {
+    IDLE,
+    FOCUSING,
+    PAUSED,
+    BREAK
+}
+
+data class FocusTimerState(
+    val phase: TimerPhase = TimerPhase.IDLE,
+    val mode: FocusSessionMode = FocusSessionMode.POMODORO,
+    val goalLabel: String = "Deep Focus",
+    val focusDurationMinutes: Int = 25,
+    val breakDurationMinutes: Int = 5,
+    val remainingSeconds: Int = 25 * 60,
+    val totalPhaseSeconds: Int = 25 * 60,
+    val distractionAttempts: Int = 0,
+    val sessionStartedAtMs: Long = 0L,
+    val pausedFromPhase: TimerPhase = TimerPhase.FOCUSING
+)
+
+object FocusTimerStateHolder {
+    private val _state = MutableStateFlow(FocusTimerState())
+    val state: StateFlow<FocusTimerState> = _state.asStateFlow()
+
+    fun update(transform: (FocusTimerState) -> FocusTimerState) {
+        _state.value = transform(_state.value)
+    }
+
+    fun isFocusBlockingActive(): Boolean {
+        return _state.value.phase == TimerPhase.FOCUSING
+    }
+
+    fun incrementDistractionAttempt() {
+        if (_state.value.phase == TimerPhase.FOCUSING) {
+            _state.value = _state.value.copy(distractionAttempts = _state.value.distractionAttempts + 1)
+        }
+    }
+}
+
+class FocusTimerService : Service() {
+
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var tickerJob: Job? = null
+    private var phaseTargetElapsedMs: Long = 0L
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_START -> {
+                val focusMin = intent.getIntExtra(EXTRA_FOCUS_MINUTES, 25).coerceIn(1, 180)
+                val breakMin = intent.getIntExtra(EXTRA_BREAK_MINUTES, 5).coerceIn(0, 60)
+                val modeName = intent.getStringExtra(EXTRA_MODE) ?: FocusSessionMode.POMODORO.name
+                val mode = runCatching { FocusSessionMode.valueOf(modeName) }.getOrDefault(FocusSessionMode.POMODORO)
+                val goal = intent.getStringExtra(EXTRA_GOAL_LABEL) ?: "Deep Focus"
+                startFocusSession(focusMin, breakMin, mode, goal)
+            }
+            ACTION_PAUSE -> pauseTimer()
+            ACTION_RESUME -> resumeTimer()
+            ACTION_SKIP_BREAK -> finishSessionAndReset(completed = true)
+            ACTION_STOP -> finishSessionAndReset(completed = false)
+        }
+        return START_NOT_STICKY
+    }
+
+    private fun startFocusSession(
+        focusMin: Int,
+        breakMin: Int,
+        mode: FocusSessionMode,
+        goalLabel: String
+    ) {
+        val totalSec = focusMin * 60
+        FocusTimerStateHolder.update {
+            FocusTimerState(
+                phase = TimerPhase.FOCUSING,
+                mode = mode,
+                goalLabel = goalLabel,
+                focusDurationMinutes = focusMin,
+                breakDurationMinutes = breakMin,
+                remainingSeconds = totalSec,
+                totalPhaseSeconds = totalSec,
+                distractionAttempts = 0,
+                sessionStartedAtMs = System.currentTimeMillis(),
+                pausedFromPhase = TimerPhase.FOCUSING
+            )
+        }
+        phaseTargetElapsedMs = SystemClock.elapsedRealtime() + totalSec * 1000L
+        promoteToForeground()
+        startTicker()
+    }
+
+    private fun pauseTimer() {
+        val current = FocusTimerStateHolder.state.value
+        if (current.phase == TimerPhase.FOCUSING || current.phase == TimerPhase.BREAK) {
+            tickerJob?.cancel()
+            FocusTimerStateHolder.update {
+                it.copy(
+                    phase = TimerPhase.PAUSED,
+                    pausedFromPhase = current.phase
+                )
+            }
+            updateNotification()
+        }
+    }
+
+    private fun resumeTimer() {
+        val current = FocusTimerStateHolder.state.value
+        if (current.phase == TimerPhase.PAUSED) {
+            val targetPhase = current.pausedFromPhase
+            FocusTimerStateHolder.update { it.copy(phase = targetPhase) }
+            phaseTargetElapsedMs = SystemClock.elapsedRealtime() + current.remainingSeconds * 1000L
+            startTicker()
+        }
+    }
+
+    private fun startTicker() {
+        tickerJob?.cancel()
+        tickerJob = serviceScope.launch {
+            while (true) {
+                val state = FocusTimerStateHolder.state.value
+                if (state.phase != TimerPhase.FOCUSING && state.phase != TimerPhase.BREAK) break
+                val remainingMs = (phaseTargetElapsedMs - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
+                val remainingSec = ((remainingMs + 999L) / 1000L).toInt()
+                FocusTimerStateHolder.update { it.copy(remainingSeconds = remainingSec) }
+                updateNotification()
+
+                if (remainingMs <= 0L) {
+                    onPhaseComplete()
+                    break
+                }
+                delay(500L)
+            }
+        }
+    }
+
+    private fun onPhaseComplete() {
+        val current = FocusTimerStateHolder.state.value
+        triggerHapticCue()
+        if (current.phase == TimerPhase.FOCUSING) {
+            saveSessionRecord(completed = true, state = current)
+            if (current.breakDurationMinutes > 0) {
+                val breakSec = current.breakDurationMinutes * 60
+                FocusTimerStateHolder.update {
+                    it.copy(
+                        phase = TimerPhase.BREAK,
+                        remainingSeconds = breakSec,
+                        totalPhaseSeconds = breakSec,
+                        pausedFromPhase = TimerPhase.BREAK
+                    )
+                }
+                phaseTargetElapsedMs = SystemClock.elapsedRealtime() + breakSec * 1000L
+                postCompletionAlert("Focus complete!", "Enjoy a ${current.breakDurationMinutes}m mindful break.")
+                startTicker()
+            } else {
+                postCompletionAlert("Focus complete!", "${current.focusDurationMinutes}m session recorded.")
+                resetToIdle()
+            }
+        } else if (current.phase == TimerPhase.BREAK) {
+            postCompletionAlert("Break finished", "Ready for your next FocusFlow block.")
+            resetToIdle()
+        }
+    }
+
+    private fun finishSessionAndReset(completed: Boolean) {
+        tickerJob?.cancel()
+        val current = FocusTimerStateHolder.state.value
+        if (current.phase == TimerPhase.FOCUSING ||
+            (current.phase == TimerPhase.PAUSED && current.pausedFromPhase == TimerPhase.FOCUSING)
+        ) {
+            saveSessionRecord(completed = completed, state = current)
+        }
+        resetToIdle()
+    }
+
+    private fun saveSessionRecord(completed: Boolean, state: FocusTimerState) {
+        val app = application as FocusFlowApplication
+        val elapsedSec = (state.totalPhaseSeconds - state.remainingSeconds).coerceAtLeast(0)
+        val completedMin = if (completed) {
+            state.focusDurationMinutes
+        } else {
+            (elapsedSec / 60).coerceAtLeast(0)
+        }
+        val status = if (completed) FocusSessionStatus.COMPLETED else FocusSessionStatus.CANCELLED
+        serviceScope.launch(Dispatchers.IO) {
+            app.repository.recordFocusSession(
+                FocusSessionEntity(
+                    mode = state.mode.name,
+                    plannedMinutes = state.focusDurationMinutes,
+                    completedMinutes = completedMin,
+                    breakMinutes = state.breakDurationMinutes,
+                    startedAt = if (state.sessionStartedAtMs > 0L) state.sessionStartedAtMs else System.currentTimeMillis(),
+                    endedAt = System.currentTimeMillis(),
+                    status = status.name,
+                    distractionAttempts = state.distractionAttempts,
+                    goalLabel = state.goalLabel
+                )
+            )
+        }
+    }
+
+    private fun resetToIdle() {
+        tickerJob?.cancel()
+        val prev = FocusTimerStateHolder.state.value
+        FocusTimerStateHolder.update {
+            FocusTimerState(
+                phase = TimerPhase.IDLE,
+                mode = prev.mode,
+                goalLabel = prev.goalLabel,
+                focusDurationMinutes = prev.focusDurationMinutes,
+                breakDurationMinutes = prev.breakDurationMinutes,
+                remainingSeconds = prev.focusDurationMinutes * 60,
+                totalPhaseSeconds = prev.focusDurationMinutes * 60
+            )
+        }
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
+    private fun promoteToForeground() {
+        val notification = buildTimerNotification(FocusTimerStateHolder.state.value)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            startForeground(
+                NOTIFICATION_ID,
+                notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+            )
+        } else {
+            startForeground(NOTIFICATION_ID, notification)
+        }
+    }
+
+    private fun updateNotification() {
+        val nm = getSystemService(NotificationManager::class.java)
+        nm.notify(NOTIFICATION_ID, buildTimerNotification(FocusTimerStateHolder.state.value))
+    }
+
+    private fun buildTimerNotification(state: FocusTimerState): Notification {
+        val mins = state.remainingSeconds / 60
+        val secs = state.remainingSeconds % 60
+        val formattedTime = String.format("%02d:%02d", mins, secs)
+        val phaseTitle = when (state.phase) {
+            TimerPhase.FOCUSING -> "${state.goalLabel} • $formattedTime"
+            TimerPhase.PAUSED -> "Paused • $formattedTime"
+            TimerPhase.BREAK -> "Mindful Break • $formattedTime"
+            TimerPhase.IDLE -> "FocusFlow Ready"
+        }
+
+        val openIntent = PendingIntent.getActivity(
+            this,
+            0,
+            Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val toggleActionIntent = PendingIntent.getService(
+            this,
+            1,
+            Intent(this, FocusTimerService::class.java).apply {
+                action = if (state.phase == TimerPhase.PAUSED) ACTION_RESUME else ACTION_PAUSE
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val stopIntent = PendingIntent.getService(
+            this,
+            2,
+            Intent(this, FocusTimerService::class.java).apply { action = ACTION_STOP },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        return NotificationCompat.Builder(this, FocusFlowApplication.CHANNEL_FOCUS_TIMER)
+            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setContentTitle(phaseTitle)
+            .setContentText(
+                if (state.phase == TimerPhase.BREAK) "Step away and recharge."
+                else "Distracting apps stay paused on-device."
+            )
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setContentIntent(openIntent)
+            .addAction(
+                0,
+                if (state.phase == TimerPhase.PAUSED) "Resume" else "Pause",
+                toggleActionIntent
+            )
+            .addAction(0, "End", stopIntent)
+            .build()
+    }
+
+    private fun postCompletionAlert(title: String, body: String) {
+        if (!PermissionChecker.hasPostNotifications(this)) return
+        val nm = getSystemService(NotificationManager::class.java)
+        val openIntent = PendingIntent.getActivity(
+            this,
+            3,
+            Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val notif = NotificationCompat.Builder(this, FocusFlowApplication.CHANNEL_USAGE_ALERTS)
+            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setAutoCancel(true)
+            .setContentIntent(openIntent)
+            .build()
+        nm.notify(ALERT_NOTIFICATION_ID, notif)
+    }
+
+    private fun triggerHapticCue() {
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val vm = getSystemService(VibratorManager::class.java)
+                vm.defaultVibrator.vibrate(VibrationEffect.createOneShot(260L, VibrationEffect.DEFAULT_AMPLITUDE))
+            } else {
+                @Suppress("DEPRECATION")
+                val v = getSystemService(Vibrator::class.java)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    v?.vibrate(VibrationEffect.createOneShot(260L, VibrationEffect.DEFAULT_AMPLITUDE))
+                } else {
+                    @Suppress("DEPRECATION")
+                    v?.vibrate(260L)
+                }
+            }
+        }
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        serviceScope.cancel()
+    }
+
+    companion object {
+        const val ACTION_START = "com.example.action.START_TIMER"
+        const val ACTION_PAUSE = "com.example.action.PAUSE_TIMER"
+        const val ACTION_RESUME = "com.example.action.RESUME_TIMER"
+        const val ACTION_STOP = "com.example.action.STOP_TIMER"
+        const val ACTION_SKIP_BREAK = "com.example.action.SKIP_BREAK"
+
+        const val EXTRA_FOCUS_MINUTES = "extra_focus_minutes"
+        const val EXTRA_BREAK_MINUTES = "extra_break_minutes"
+        const val EXTRA_MODE = "extra_mode"
+        const val EXTRA_GOAL_LABEL = "extra_goal_label"
+
+        private const val NOTIFICATION_ID = 2001
+        private const val ALERT_NOTIFICATION_ID = 2002
+
+        fun start(
+            context: Context,
+            focusMinutes: Int,
+            breakMinutes: Int,
+            mode: FocusSessionMode,
+            goalLabel: String
+        ) {
+            val intent = Intent(context, FocusTimerService::class.java).apply {
+                action = ACTION_START
+                putExtra(EXTRA_FOCUS_MINUTES, focusMinutes)
+                putExtra(EXTRA_BREAK_MINUTES, breakMinutes)
+                putExtra(EXTRA_MODE, mode.name)
+                putExtra(EXTRA_GOAL_LABEL, goalLabel)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                context.startForegroundService(intent)
+            } else {
+                context.startService(intent)
+            }
+        }
+
+        fun sendAction(context: Context, action: String) {
+            val intent = Intent(context, FocusTimerService::class.java).apply { this.action = action }
+            context.startService(intent)
+        }
+    }
+}

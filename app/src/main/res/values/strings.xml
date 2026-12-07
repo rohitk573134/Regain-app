@@ -1,0 +1,13 @@
+<resources>
+    <string name="app_name">FocusFlow</string>
+    <string name="accessibility_service_label">FocusFlow App Blocker</string>
+    <string name="accessibility_service_description">Detects when a blocked or time-limited app opens so FocusFlow can show a calm reminder screen and enforce Strict Mode locally on your device. No screen text or personal data is ever collected or sent off-device.</string>
+    <string name="notification_listener_label">FocusFlow Notification Filter</string>
+    <string name="vpn_service_label">FocusFlow Local Website Blocker</string>
+    <string name="nav_dashboard">Home</string>
+    <string name="nav_insights">Usage</string>
+    <string name="nav_focus">Focus</string>
+    <string name="nav_blocker">Protect</string>
+    <string name="nav_coach">Coach</string>
+    <string name="offline_badge">100% Offline • On-Device</string>
+</resources>
