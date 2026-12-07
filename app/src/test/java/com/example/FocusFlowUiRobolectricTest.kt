@@ -14,6 +14,7 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.local.entity.AppCategory
+import com.example.data.local.entity.FocusSessionMode
 import com.example.data.local.entity.UsageSnapshotEntity
 import com.example.data.repository.FocusFlowRepository
 import com.example.domain.AmbientSoundscape
@@ -27,6 +28,9 @@ import com.example.ui.blocker.BlockInterstitialScreen
 import com.example.ui.screens.FocusScreen
 import com.example.ui.screens.InsightsScreen
 import com.example.ui.screens.OnboardingScreen
+import com.example.ui.screens.ProtectScreen
+import com.example.ui.screens.StudyModeFilter
+import com.example.ui.screens.StudyModeScreen
 import com.example.ui.theme.FocusFlowTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -227,5 +231,113 @@ class FocusFlowUiRobolectricTest {
 
         assertEquals(6, startedRounds)
         assertEquals(AmbientSoundscape.RAIN, chosenSound)
+    }
+
+    @Test
+    fun `focus screen supports stopwatch mode and subject tag selection`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        var startedMode: FocusSessionMode? = null
+        var startedSubject: String? = null
+
+        composeTestRule.setContent {
+            FocusFlowTheme {
+                FocusScreen(
+                    uiState = MainUiState(),
+                    catalogHelper = AppCatalogHelper(context),
+                    onStartSession = { _, _, mode, goalLabel, _, _ ->
+                        startedMode = mode
+                        startedSubject = goalLabel
+                    },
+                    onPauseTimer = {},
+                    onResumeTimer = {},
+                    onStopTimer = {},
+                    onSkipBreak = {},
+                    onToggleAllowedInFocus = { _, _ -> }
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("focus_mode_stopwatch").performClick()
+        composeTestRule.onNodeWithTag("focus_subject_coding")
+            .performScrollTo()
+            .performClick()
+        composeTestRule.onNodeWithTag("focus_start_button")
+            .performScrollTo()
+            .performClick()
+        composeTestRule.waitForIdle()
+
+        assertEquals(FocusSessionMode.STOPWATCH, startedMode)
+        assertEquals("Coding", startedSubject)
+    }
+
+    @Test
+    fun `protect screen renders and toggles youtube shorts and instagram reels shields`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        var ytShortsToggledTo: Boolean? = null
+        var igReelsToggledTo: Boolean? = null
+
+        composeTestRule.setContent {
+            FocusFlowTheme {
+                ProtectScreen(
+                    uiState = MainUiState(),
+                    catalogHelper = AppCatalogHelper(context),
+                    isRelaxingLocked = { false },
+                    onVerifyStrictPin = { true },
+                    onToggleYoutubeShorts = { ytShortsToggledTo = it },
+                    onToggleInstagramReels = { igReelsToggledTo = it },
+                    onToggleBlocked = { _, _ -> },
+                    onSetTempBlock = { _, _ -> },
+                    onSetDailyLimit = { _, _, _ -> },
+                    onToggleAllowedInFocus = { _, _ -> },
+                    onToggleProductive = { _, _ -> },
+                    onSaveSchedule = {},
+                    onToggleSchedule = { _, _ -> },
+                    onDeleteSchedule = {},
+                    onRequestStartVpn = {},
+                    onStopVpn = {},
+                    onAddWebsiteRule = { _, _ -> },
+                    onToggleWebsiteRule = { _, _, _ -> },
+                    onDeleteWebsiteRule = {},
+                    onToggleNotificationBatching = {},
+                    onClearNotifications = {}
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("shield_youtube_shorts")
+            .performScrollTo()
+            .performClick()
+        composeTestRule.onNodeWithTag("shield_instagram_reels")
+            .performScrollTo()
+            .performClick()
+        composeTestRule.waitForIdle()
+
+        assertEquals(false, ytShortsToggledTo)
+        assertEquals(false, igReelsToggledTo)
+    }
+
+    @Test
+    fun `study mode screen renders channel chips and encodes youtube lecture search url`() {
+        val encodedUrl = StudyModeFilter.buildYoutubeSearchUrl("MIT OpenCourseWare")
+        assertTrue(encodedUrl.startsWith("https://m.youtube.com/results?search_query="))
+        assertTrue(encodedUrl.contains("MIT%20OpenCourseWare"))
+
+        var backedOut = false
+        composeTestRule.setContent {
+            FocusFlowTheme {
+                StudyModeScreen(
+                    uiState = MainUiState(),
+                    onAddChannel = {},
+                    onRemoveChannel = {},
+                    onBack = { backedOut = true }
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("YouTube Study Mode").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("study_channel_Khan Academy").performClick()
+        composeTestRule.onNodeWithTag("study_mode_back").performClick()
+        composeTestRule.waitForIdle()
+        assertTrue(backedOut)
     }
 }

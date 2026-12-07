@@ -15,11 +15,15 @@ import com.example.domain.FrictionChallengeHelper
 import com.example.domain.HourlyUsageBucket
 import com.example.domain.OfflineAiCoachEngine
 import com.example.domain.ScheduleEvaluator
+import com.example.domain.ShortFormFeedDetector
+import com.example.domain.ShortFormFeedType
 import com.example.service.FocusTimerState
 import com.example.service.TimerPhase
+import com.example.ui.screens.StudyModeFilter
 import com.example.widget.FocusGlanceWidgetProvider
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.Calendar
@@ -149,7 +153,7 @@ class FocusFlowCoreUnitTest {
     }
 
     @Test
-    fun `widget formatter produces accurate screen time, streak, and active timer text`() {
+    fun `widget formatter produces accurate screen time, streak, countdown, and stopwatch text`() {
         val idleModel = FocusGlanceWidgetProvider.formatWidgetModel(
             todayScreenMinutes = 75,
             screenGoalMinutes = 180,
@@ -168,5 +172,59 @@ class FocusFlowCoreUnitTest {
         )
         assertTrue(focusModel.subtitleText.contains("02:05"))
         assertEquals("Open", focusModel.ctaLabel)
+
+        val stopwatchModel = FocusGlanceWidgetProvider.formatWidgetModel(
+            todayScreenMinutes = 45,
+            screenGoalMinutes = 180,
+            currentStreak = 6,
+            timerState = FocusTimerState(phase = TimerPhase.FOCUSING, isCountUp = true, elapsedSeconds = 195)
+        )
+        assertTrue(stopwatchModel.subtitleText.contains("03:15 elapsed"))
+    }
+
+    @Test
+    fun `short form detector identifies youtube shorts and instagram reels while ignoring regular views`() {
+        assertEquals(
+            ShortFormFeedType.YOUTUBE_SHORTS,
+            ShortFormFeedDetector.detectFromMarkers(
+                packageName = "com.google.android.youtube",
+                markers = listOf("com.google.android.youtube:id/reel_watch_fragment"),
+                blockYoutubeShorts = true,
+                blockInstagramReels = true
+            )
+        )
+        assertNull(
+            ShortFormFeedDetector.detectFromMarkers(
+                packageName = "com.google.android.youtube",
+                markers = listOf("com.google.android.youtube:id/watch_player"),
+                blockYoutubeShorts = true,
+                blockInstagramReels = true
+            )
+        )
+        assertEquals(
+            ShortFormFeedType.INSTAGRAM_REELS,
+            ShortFormFeedDetector.detectFromMarkers(
+                packageName = "com.instagram.android",
+                markers = listOf("com.instagram.android:id/clips_viewer_view_pager"),
+                blockYoutubeShorts = true,
+                blockInstagramReels = true
+            )
+        )
+        assertNull(
+            ShortFormFeedDetector.detectFromMarkers(
+                packageName = "com.instagram.android",
+                markers = listOf("com.instagram.android:id/clips_viewer_view_pager"),
+                blockYoutubeShorts = true,
+                blockInstagramReels = false
+            )
+        )
+    }
+
+    @Test
+    fun `study mode filter blocks shorts and social domains while allowing educational lectures`() {
+        assertTrue(StudyModeFilter.isBlockedStudyUrl("https://m.youtube.com/shorts/xyz123"))
+        assertTrue(StudyModeFilter.isBlockedStudyUrl("https://www.instagram.com/reels/"))
+        assertFalse(StudyModeFilter.isBlockedStudyUrl("https://m.youtube.com/watch?v=aircAruvnKk"))
+        assertFalse(StudyModeFilter.isBlockedStudyUrl("https://m.youtube.com/results?search_query=3Blue1Brown"))
     }
 }

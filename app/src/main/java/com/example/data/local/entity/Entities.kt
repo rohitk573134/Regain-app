@@ -14,8 +14,9 @@ enum class AppCategory(val label: String) {
 
 enum class FocusSessionMode(val label: String) {
     POMODORO("Pomodoro"),
-    CUSTOM("Custom"),
-    DEEP_STUDY("Deep Study")
+    STOPWATCH("Stopwatch"),
+    DEEP_STUDY("Deep Study"),
+    CUSTOM("Custom")
 }
 
 enum class FocusSessionStatus {
@@ -28,7 +29,8 @@ enum class BlockReason(val label: String) {
     TEMP_BLOCK("Timed Lock"),
     LIMIT_EXCEEDED("Daily Limit Reached"),
     SCHEDULE("Scheduled Block"),
-    FOCUS_MODE("Focus Session Active")
+    FOCUS_MODE("Focus Session Active"),
+    SHORT_FORM_FEED("Short-Form Feed Shield")
 }
 
 enum class WebsiteListType {

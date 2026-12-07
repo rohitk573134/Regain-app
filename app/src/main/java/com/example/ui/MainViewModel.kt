@@ -303,6 +303,48 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun setBlockYoutubeShorts(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.setBlockYoutubeShorts(enabled)
+            postMessage(if (enabled) "YouTube Shorts Shield active." else "YouTube Shorts Shield paused.")
+        }
+    }
+
+    fun setBlockInstagramReels(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.setBlockInstagramReels(enabled)
+            postMessage(if (enabled) "Instagram Reels Shield active." else "Instagram Reels Shield paused.")
+        }
+    }
+
+    fun addStudyChannel(channel: String) {
+        val cleaned = channel.trim().replace(",", "")
+        if (cleaned.isEmpty()) return
+        val existing = uiState.value.preferences.studyChannelsCsv
+            .split(",")
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+        if (existing.any { it.equals(cleaned, ignoreCase = true) }) return
+        viewModelScope.launch {
+            repository.setStudyChannelsCsv((existing + cleaned).joinToString(","))
+            postMessage("Added '$cleaned' to Study Mode.")
+        }
+    }
+
+    fun removeStudyChannel(channel: String) {
+        val updated = uiState.value.preferences.studyChannelsCsv
+            .split(",")
+            .map { it.trim() }
+            .filter { it.isNotEmpty() && !it.equals(channel.trim(), ignoreCase = true) }
+        viewModelScope.launch {
+            repository.setStudyChannelsCsv(updated.joinToString(","))
+        }
+    }
+
+    fun setLastFocusSubject(subject: String) {
+        viewModelScope.launch { repository.setLastFocusSubject(subject) }
+    }
+
     fun toggleAppBlocked(appInfo: InstalledAppInfo, blocked: Boolean) {
         viewModelScope.launch {
             val existing = uiState.value.appRules.firstOrNull { it.packageName == appInfo.packageName }
@@ -410,6 +452,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             repository.updateTimerDefaults(focusMinutes, breakMinutes)
             repository.setPomodoroCycleConfig(rounds, longBreakMinutes)
+            repository.setLastFocusSubject(goalLabel)
         }
         FocusTimerService.start(
             context = app,

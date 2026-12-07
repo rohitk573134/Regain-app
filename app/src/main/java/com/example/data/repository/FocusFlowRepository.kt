@@ -108,6 +108,14 @@ class FocusFlowRepository(
     suspend fun setPomodoroCycleConfig(roundsTarget: Int, longBreakMinutes: Int) =
         prefsRepo.setPomodoroCycleConfig(roundsTarget, longBreakMinutes)
 
+    suspend fun setBlockYoutubeShorts(enabled: Boolean) = prefsRepo.setBlockYoutubeShorts(enabled)
+
+    suspend fun setBlockInstagramReels(enabled: Boolean) = prefsRepo.setBlockInstagramReels(enabled)
+
+    suspend fun setStudyChannelsCsv(csv: String) = prefsRepo.setStudyChannelsCsv(csv)
+
+    suspend fun setLastFocusSubject(subject: String) = prefsRepo.setLastFocusSubject(subject)
+
     suspend fun upsertAppRule(rule: AppRuleEntity) {
         database.appRuleDao().upsertRule(rule)
         recalculateAchievements()

@@ -45,12 +45,14 @@ data class FocusTimerState(
     val phase: TimerPhase = TimerPhase.IDLE,
     val mode: FocusSessionMode = FocusSessionMode.POMODORO,
     val goalLabel: String = "Deep Focus",
+    val isCountUp: Boolean = false,
     val focusDurationMinutes: Int = 25,
     val breakDurationMinutes: Int = 5,
     val longBreakMinutes: Int = 15,
     val currentRound: Int = 1,
     val totalRounds: Int = 1,
     val remainingSeconds: Int = 25 * 60,
+    val elapsedSeconds: Int = 0,
     val totalPhaseSeconds: Int = 25 * 60,
     val distractionAttempts: Int = 0,
     val sessionStartedAtMs: Long = 0L,
@@ -81,6 +83,7 @@ class FocusTimerService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var tickerJob: Job? = null
     private var phaseTargetElapsedMs: Long = 0L
+    private var stopwatchOriginElapsedMs: Long = 0L
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -99,7 +102,10 @@ class FocusTimerService : Service() {
             ACTION_PAUSE -> pauseTimer()
             ACTION_RESUME -> resumeTimer()
             ACTION_SKIP_BREAK -> advanceAfterBreakOrFinish()
-            ACTION_STOP -> finishSessionAndReset(completed = false)
+            ACTION_STOP -> {
+                val cur = FocusTimerStateHolder.state.value
+                finishSessionAndReset(completed = cur.isCountUp && cur.elapsedSeconds >= 60)
+            }
         }
         return START_NOT_STICKY
     }
@@ -112,18 +118,21 @@ class FocusTimerService : Service() {
         mode: FocusSessionMode,
         goalLabel: String
     ) {
+        val isCountUp = mode == FocusSessionMode.STOPWATCH
         val totalSec = focusMin * 60
         FocusTimerStateHolder.update {
             FocusTimerState(
                 phase = TimerPhase.FOCUSING,
                 mode = mode,
                 goalLabel = goalLabel,
+                isCountUp = isCountUp,
                 focusDurationMinutes = focusMin,
                 breakDurationMinutes = breakMin,
                 longBreakMinutes = longBreakMin,
                 currentRound = 1,
-                totalRounds = totalRounds,
-                remainingSeconds = totalSec,
+                totalRounds = if (isCountUp) 1 else totalRounds,
+                remainingSeconds = if (isCountUp) 0 else totalSec,
+                elapsedSeconds = 0,
                 totalPhaseSeconds = totalSec,
                 distractionAttempts = 0,
                 sessionStartedAtMs = System.currentTimeMillis(),
@@ -131,6 +140,7 @@ class FocusTimerService : Service() {
             )
         }
         phaseTargetElapsedMs = SystemClock.elapsedRealtime() + totalSec * 1000L
+        stopwatchOriginElapsedMs = SystemClock.elapsedRealtime()
         promoteToForeground()
         FocusGlanceWidgetProvider.requestRefresh(this)
         startSelectedAmbientSoundIfConfigured()
@@ -169,6 +179,7 @@ class FocusTimerService : Service() {
             val targetPhase = current.pausedFromPhase
             FocusTimerStateHolder.update { it.copy(phase = targetPhase) }
             phaseTargetElapsedMs = SystemClock.elapsedRealtime() + current.remainingSeconds * 1000L
+            stopwatchOriginElapsedMs = SystemClock.elapsedRealtime() - current.elapsedSeconds * 1000L
             if (targetPhase == TimerPhase.FOCUSING) {
                 startSelectedAmbientSoundIfConfigured()
             }
@@ -183,14 +194,22 @@ class FocusTimerService : Service() {
             while (true) {
                 val state = FocusTimerStateHolder.state.value
                 if (state.phase != TimerPhase.FOCUSING && state.phase != TimerPhase.BREAK) break
-                val remainingMs = (phaseTargetElapsedMs - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
-                val remainingSec = ((remainingMs + 999L) / 1000L).toInt()
-                FocusTimerStateHolder.update { it.copy(remainingSeconds = remainingSec) }
-                updateNotification()
 
-                if (remainingMs <= 0L) {
-                    onPhaseComplete()
-                    break
+                if (state.isCountUp && state.phase == TimerPhase.FOCUSING) {
+                    val elapsedSec = ((SystemClock.elapsedRealtime() - stopwatchOriginElapsedMs) / 1000L).toInt().coerceAtLeast(0)
+                    FocusTimerStateHolder.update { it.copy(elapsedSeconds = elapsedSec, remainingSeconds = elapsedSec) }
+                    updateNotification()
+                } else {
+                    val remainingMs = (phaseTargetElapsedMs - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
+                    val remainingSec = ((remainingMs + 999L) / 1000L).toInt()
+                    val elapsedSec = (state.totalPhaseSeconds - remainingSec).coerceAtLeast(0)
+                    FocusTimerStateHolder.update { it.copy(remainingSeconds = remainingSec, elapsedSeconds = elapsedSec) }
+                    updateNotification()
+
+                    if (remainingMs <= 0L) {
+                        onPhaseComplete()
+                        break
+                    }
                 }
                 delay(500L)
             }
@@ -274,18 +293,25 @@ class FocusTimerService : Service() {
 
     private fun saveSessionRecord(completed: Boolean, state: FocusTimerState) {
         val app = application as FocusFlowApplication
-        val elapsedSec = (state.totalPhaseSeconds - state.remainingSeconds).coerceAtLeast(0)
-        val completedMin = if (completed) {
+        val elapsedSec = if (state.isCountUp) {
+            state.elapsedSeconds.coerceAtLeast(0)
+        } else {
+            (state.totalPhaseSeconds - state.remainingSeconds).coerceAtLeast(0)
+        }
+        val completedMin = if (state.isCountUp) {
+            (elapsedSec / 60).coerceAtLeast(0)
+        } else if (completed) {
             state.focusDurationMinutes
         } else {
             (elapsedSec / 60).coerceAtLeast(0)
         }
+        val plannedMin = if (state.isCountUp) completedMin.coerceAtLeast(1) else state.focusDurationMinutes
         val status = if (completed) FocusSessionStatus.COMPLETED else FocusSessionStatus.CANCELLED
         serviceScope.launch(Dispatchers.IO) {
             app.repository.recordFocusSession(
                 FocusSessionEntity(
                     mode = state.mode.name,
-                    plannedMinutes = state.focusDurationMinutes,
+                    plannedMinutes = plannedMin,
                     completedMinutes = completedMin,
                     breakMinutes = state.breakDurationMinutes,
                     startedAt = if (state.sessionStartedAtMs > 0L) state.sessionStartedAtMs else System.currentTimeMillis(),

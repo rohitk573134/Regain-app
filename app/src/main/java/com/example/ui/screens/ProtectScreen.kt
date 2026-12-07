@@ -42,6 +42,8 @@ fun ProtectScreen(
     catalogHelper: AppCatalogHelper,
     isRelaxingLocked: () -> Boolean,
     onVerifyStrictPin: suspend (String) -> Boolean,
+    onToggleYoutubeShorts: (Boolean) -> Unit = {},
+    onToggleInstagramReels: (Boolean) -> Unit = {},
     onToggleBlocked: (InstalledAppInfo, Boolean) -> Unit,
     onSetTempBlock: (InstalledAppInfo, Int) -> Unit,
     onSetDailyLimit: (InstalledAppInfo, Int, Int) -> Unit,
@@ -84,14 +86,14 @@ fun ProtectScreen(
 
     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         Column(modifier = Modifier.widthIn(max = 720.dp).fillMaxSize()) {
-            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+            Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp)) {
                 Text(
-                    "Protection Hub",
+                    "Block & Shields",
                     style = MaterialTheme.typography.headlineLarge,
                     modifier = Modifier.semantics { heading() }
                 )
                 SingleChoiceSegmentedButtonRow(
-                    modifier = Modifier.fillMaxWidth().padding(top = 10.dp)
+                    modifier = Modifier.fillMaxWidth().padding(top = 12.dp)
                 ) {
                     ProtectSubTab.entries.forEachIndexed { idx, tab ->
                         SegmentedButton(
@@ -100,7 +102,7 @@ fun ProtectScreen(
                             shape = SegmentedButtonDefaults.itemShape(index = idx, count = ProtectSubTab.entries.size),
                             modifier = Modifier.testTag("protect_tab_${tab.name.lowercase()}")
                         ) {
-                            Text(tab.label)
+                            Text(tab.label, maxLines = 1)
                         }
                     }
                 }
@@ -111,6 +113,8 @@ fun ProtectScreen(
                     uiState = uiState,
                     catalogHelper = catalogHelper,
                     onRequestRuleChange = handleGuardedChange,
+                    onToggleYoutubeShorts = onToggleYoutubeShorts,
+                    onToggleInstagramReels = onToggleInstagramReels,
                     onToggleBlocked = onToggleBlocked,
                     onSetTempBlock = onSetTempBlock,
                     onSetDailyLimit = onSetDailyLimit,

@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -16,15 +17,15 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.LocalFireDepartment
+import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Psychology
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Timer
@@ -37,12 +38,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -53,22 +53,19 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.local.entity.FocusSessionMode
 import com.example.domain.AppCatalogHelper
 import com.example.domain.OfflineAiCoachEngine
-import com.example.domain.ScheduleEvaluator
 import com.example.service.PermissionChecker
 import com.example.service.TimerPhase
 import com.example.ui.MainUiState
 import com.example.ui.components.AppIconBadge
 import com.example.ui.components.PermissionActionCard
 import com.example.ui.components.ScreenTimeRingGauge
-import com.example.ui.components.SevenDaySparkline
 import com.example.ui.theme.JetBrainsMonoFamily
-import java.text.SimpleDateFormat
-import java.util.Calendar
 import java.util.Locale
 
 @Composable
@@ -83,22 +80,16 @@ fun DashboardScreen(
     onNavigateToInsights: () -> Unit,
     onNavigateToFocus: () -> Unit,
     onNavigateToProtect: () -> Unit,
-    onNavigateToCoach: () -> Unit
+    onNavigateToCoach: () -> Unit,
+    onNavigateToSettings: () -> Unit = {},
+    onOpenStudyMode: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val todayMinutes = uiState.todayUsage.sumOf { it.totalMinutes }
-    val activeSchedules = uiState.schedules.filter { ScheduleEvaluator.isScheduleActiveNow(it, Calendar.getInstance()) }
     val focusGoalMin = uiState.preferences.dailyFocusGoalMinutes
     val focusDoneMin = uiState.todayGoal?.focusCompletedMinutes ?: 0
     val studyDoneMin = uiState.todayGoal?.studyCompletedMinutes ?: 0
-    val sevenDayTotals = remember(uiState.weekUsage) {
-        val grouped = uiState.weekUsage.groupBy { it.dateKey }.mapValues { (_, list) -> list.sumOf { it.totalMinutes } }
-        val fmt = SimpleDateFormat("yyyy-MM-dd", Locale.US)
-        (6 downTo 0).map { offset ->
-            val cal = Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, -offset) }
-            grouped[fmt.format(cal.time)] ?: 0
-        }
-    }
+    val cardBorder = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
 
     Box(
         modifier = Modifier.fillMaxSize(),
@@ -108,9 +99,10 @@ fun DashboardScreen(
             modifier = Modifier
                 .widthIn(max = 720.dp)
                 .fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 18.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {
+            // Minimal Regain-style header: Brand + Streak + Coach + Settings
             item {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -123,29 +115,27 @@ fun DashboardScreen(
                             style = MaterialTheme.typography.headlineLarge,
                             modifier = Modifier.semantics { heading() }
                         )
-                        Surface(
-                            color = MaterialTheme.colorScheme.primaryContainer,
-                            shape = CircleShape
-                        ) {
-                            Text(
-                                text = "100% OFFLINE • ON-DEVICE",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                            )
-                        }
+                        Text(
+                            text = "Offline mindful focus",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         Surface(
                             color = MaterialTheme.colorScheme.tertiaryContainer,
                             shape = CircleShape,
+                            border = cardBorder,
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
                                 .clickable { onNavigateToCoach() }
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Icon(
@@ -157,35 +147,45 @@ fun DashboardScreen(
                                 Spacer(modifier = Modifier.width(4.dp))
                                 Text(
                                     text = "${uiState.preferences.currentStreak}d",
-                                    style = MaterialTheme.typography.labelLarge,
+                                    style = MaterialTheme.typography.labelLarge.copy(fontFamily = JetBrainsMonoFamily),
                                     color = MaterialTheme.colorScheme.onTertiaryContainer
                                 )
                             }
                         }
+
                         Surface(
                             color = MaterialTheme.colorScheme.secondaryContainer,
                             shape = CircleShape,
+                            border = cardBorder,
                             modifier = Modifier
-                                .minimumInteractiveComponentSize()
+                                .size(48.dp)
+                                .clip(CircleShape)
                                 .clickable { onNavigateToCoach() }
+                                .testTag("dashboard_coach_button")
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    Icons.Rounded.Bolt,
-                                    contentDescription = "Focus points",
-                                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(
-                                    text = "${uiState.preferences.focusPoints}",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = MaterialTheme.colorScheme.onSecondaryContainer
+                            Box(contentAlignment = Alignment.Center) {
+                                Image(
+                                    painter = painterResource(id = R.drawable.img_mascot_companion),
+                                    contentDescription = "Open Offline AI Coach",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .size(38.dp)
+                                        .clip(CircleShape)
                                 )
                             }
+                        }
+
+                        IconButton(
+                            onClick = onNavigateToSettings,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("dashboard_settings_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Settings,
+                                contentDescription = "Open Settings",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                     }
                 }
@@ -195,7 +195,7 @@ fun DashboardScreen(
                 item {
                     PermissionActionCard(
                         title = "Enable Screen-Time Tracking",
-                        description = "Grant Usage Access so FocusFlow can read real app screen time and enforce daily app limits offline.",
+                        description = "Grant Usage Access so FocusFlow can read real app screen time and enforce limits offline.",
                         buttonLabel = "Grant Usage Access",
                         testTag = "dashboard_grant_usage",
                         onAction = { PermissionChecker.openUsageAccessSettings(context) }
@@ -206,9 +206,9 @@ fun DashboardScreen(
             if (!uiState.permissions.accessibilityEnabled) {
                 item {
                     PermissionActionCard(
-                        title = "Enable App Blocker Service",
-                        description = "Turn on FocusFlow Accessibility Service to pause blocked apps, active schedules, and Strict Mode.",
-                        buttonLabel = "Enable App Blocker",
+                        title = "Enable App & Shorts Blocker",
+                        description = "Turn on Accessibility Service to block distracting apps, YouTube Shorts, and Instagram Reels.",
+                        buttonLabel = "Enable Blocker",
                         testTag = "dashboard_grant_accessibility",
                         onAction = { PermissionChecker.openAccessibilitySettings(context) }
                     )
@@ -218,10 +218,22 @@ fun DashboardScreen(
             // Live Focus Timer Banner when active
             if (uiState.timerState.phase != TimerPhase.IDLE) {
                 item {
-                    val mins = uiState.timerState.remainingSeconds / 60
-                    val secs = uiState.timerState.remainingSeconds % 60
+                    val displaySecs = if (uiState.timerState.isCountUp) {
+                        uiState.timerState.elapsedSeconds
+                    } else {
+                        uiState.timerState.remainingSeconds
+                    }
+                    val mins = displaySecs / 60
+                    val secs = displaySecs % 60
+                    val timerLabel = if (uiState.timerState.isCountUp) {
+                        String.format(Locale.US, "%02d:%02d elapsed", mins, secs)
+                    } else {
+                        String.format(Locale.US, "%02d:%02d remaining", mins, secs)
+                    }
+
                     Card(
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+                        border = cardBorder,
                         shape = MaterialTheme.shapes.large
                     ) {
                         Row(
@@ -235,7 +247,7 @@ fun DashboardScreen(
                                 Icons.Rounded.Timer,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                modifier = Modifier.size(30.dp)
+                                modifier = Modifier.size(28.dp)
                             )
                             Spacer(modifier = Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
@@ -245,7 +257,7 @@ fun DashboardScreen(
                                     color = MaterialTheme.colorScheme.onPrimaryContainer
                                 )
                                 Text(
-                                    text = String.format("%02d:%02d remaining", mins, secs),
+                                    text = timerLabel,
                                     style = MaterialTheme.typography.headlineMedium.copy(fontFamily = JetBrainsMonoFamily),
                                     color = MaterialTheme.colorScheme.onPrimaryContainer
                                 )
@@ -277,16 +289,17 @@ fun DashboardScreen(
                 }
             }
 
-            // Hero Screen-Time Ring + Goal Summary Card
+            // Hero Screen-Time Ring + Focus/Study Launchers
             item {
                 Card(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                    border = cardBorder,
                     shape = MaterialTheme.shapes.extraLarge
                 ) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(20.dp),
+                            .padding(22.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Row(
@@ -294,11 +307,11 @@ fun DashboardScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("Today's Wellbeing", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            Text("Today", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                             FilterChip(
                                 selected = uiState.preferences.productiveModeEnabled,
                                 onClick = { onToggleProductiveMode(!uiState.preferences.productiveModeEnabled) },
-                                label = { Text("Productive Mode") },
+                                label = { Text("Productive") },
                                 leadingIcon = {
                                     Icon(Icons.Rounded.Shield, contentDescription = null, modifier = Modifier.size(16.dp))
                                 },
@@ -306,12 +319,12 @@ fun DashboardScreen(
                             )
                         }
 
-                        Spacer(modifier = Modifier.height(6.dp))
+                        Spacer(modifier = Modifier.height(8.dp))
                         ScreenTimeRingGauge(
                             usedMinutes = todayMinutes,
                             goalMinutes = uiState.preferences.dailyScreenGoalMinutes
                         )
-                        Spacer(modifier = Modifier.height(10.dp))
+                        Spacer(modifier = Modifier.height(14.dp))
 
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -322,12 +335,12 @@ fun DashboardScreen(
                                 value = "${focusDoneMin}m / ${focusGoalMin}m"
                             )
                             StatPill(
-                                label = "Blocked",
-                                value = "${uiState.distractionsToday.size} impulses"
+                                label = "Deflected",
+                                value = "${uiState.distractionsToday.size}"
                             )
                             StatPill(
-                                label = "Schedules",
-                                value = "${activeSchedules.size} active"
+                                label = "Focus Ratio",
+                                value = "${uiState.coachBriefing.focusToScreenRatioPct}%"
                             )
                         }
 
@@ -335,105 +348,72 @@ fun DashboardScreen(
                         val focusRatio = (focusDoneMin.toFloat() / focusGoalMin.coerceAtLeast(1).toFloat()).coerceIn(0f, 1f)
                         LinearProgressIndicator(
                             progress = { focusRatio },
-                            modifier = Modifier.fillMaxWidth().height(8.dp).clip(CircleShape)
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .clip(CircleShape)
                         )
-                        Spacer(modifier = Modifier.height(10.dp))
+                        Spacer(modifier = Modifier.height(8.dp))
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Text(
-                                text = "Study: ${studyDoneMin}m / ${uiState.preferences.dailyStudyGoalMinutes}m",
+                                text = "Study goal: ${studyDoneMin}m / ${uiState.preferences.dailyStudyGoalMinutes}m",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             Text(
-                                text = "7d Focus Balance: ${uiState.coachBriefing.focusToScreenRatioPct}%",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary,
-                                fontWeight = FontWeight.SemiBold
+                                text = "${uiState.preferences.focusPoints} pts",
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFamily),
+                                color = MaterialTheme.colorScheme.primary
                             )
+                        }
+
+                        Spacer(modifier = Modifier.height(16.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Button(
+                                onClick = {
+                                    onQuickStartFocus(
+                                        25,
+                                        5,
+                                        FocusSessionMode.POMODORO,
+                                        uiState.preferences.lastFocusSubject
+                                    )
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(50.dp)
+                                    .testTag("quick_focus_25")
+                            ) {
+                                Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Start Focus")
+                            }
+                            FilledTonalButton(
+                                onClick = onOpenStudyMode,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(50.dp)
+                                    .testTag("dashboard_study_mode_btn")
+                            ) {
+                                Icon(Icons.Rounded.MenuBook, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Study Mode")
+                            }
                         }
                     }
                 }
             }
 
-            // 7-Day Screen-Time Trend Sparkline
+            // Compact Offline Coach Nudge
             item {
                 Card(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-                    shape = MaterialTheme.shapes.large,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { onNavigateToInsights() }
-                        .testTag("dashboard_trend_card")
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text("7-Day Screen Trend", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                            Text(
-                                text = "Peak: ${uiState.coachBriefing.peakDistractionWindow}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        SevenDaySparkline(
-                            dailyMinutes = sevenDayTotals,
-                            goalMinutes = uiState.preferences.dailyScreenGoalMinutes
-                        )
-                    }
-                }
-            }
-
-            // Quick Focus Launch Presets
-            if (uiState.timerState.phase == TimerPhase.IDLE) {
-                item {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text("Quick Focus Launch", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                            OutlinedButton(
-                                onClick = onNavigateToFocus,
-                                modifier = Modifier.testTag("dashboard_custom_focus_btn")
-                            ) {
-                                Text("Custom Timer")
-                            }
-                        }
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            val presets = listOf(
-                                Triple(25, 5, "Pomodoro 25/5") to FocusSessionMode.POMODORO,
-                                Triple(45, 10, "Deep Study 45m") to FocusSessionMode.DEEP_STUDY,
-                                Triple(15, 3, "Quick Sprint 15m") to FocusSessionMode.CUSTOM
-                            )
-                            items(presets) { (spec, mode) ->
-                                FilledTonalButton(
-                                    onClick = { onQuickStartFocus(spec.first, spec.second, mode, spec.third) },
-                                    modifier = Modifier.height(48.dp).testTag("quick_focus_${spec.first}")
-                                ) {
-                                    Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(spec.third)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Offline AI Coach Card
-            item {
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+                    border = cardBorder,
                     shape = MaterialTheme.shapes.large,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -441,62 +421,47 @@ fun DashboardScreen(
                         .testTag("dashboard_coach_card")
                 ) {
                     Row(
-                        modifier = Modifier.padding(18.dp),
+                        modifier = Modifier.padding(16.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Image(
-                            painter = painterResource(id = R.drawable.img_mascot_companion),
-                            contentDescription = "Offline AI Coach Mascot",
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .size(56.dp)
-                                .clip(CircleShape)
+                        Icon(
+                            Icons.Rounded.Psychology,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(26.dp)
                         )
-                        Spacer(modifier = Modifier.width(14.dp))
+                        Spacer(modifier = Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    Icons.Rounded.Psychology,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                val mascotMood = when {
-                                    uiState.coachBriefing.scoreOutOf100 >= 80 -> "Thriving"
-                                    uiState.coachBriefing.scoreOutOf100 >= 55 -> "Steady"
-                                    else -> "Needs Pause"
-                                }
-                                Text(
-                                    text = "Coach • ${uiState.coachBriefing.scoreOutOf100}/100 • $mascotMood",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = MaterialTheme.colorScheme.onSecondaryContainer
-                                )
-                            }
-                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = "Coach • ${uiState.coachBriefing.scoreOutOf100}/100",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary
+                            )
                             Text(
                                 text = uiState.coachBriefing.dailySummary,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
                 }
             }
 
-            // Most Used Today
+            // Top 3 Apps Today
             item {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Most Used Today", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    OutlinedButton(
+                    Text("Top Apps Today", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    TextButton(
                         onClick = onNavigateToInsights,
                         modifier = Modifier.testTag("dashboard_view_all_usage")
                     ) {
-                        Text("Full Breakdown")
+                        Text("Insights →")
                     }
                 }
             }
@@ -505,10 +470,13 @@ fun DashboardScreen(
                 item {
                     Card(
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                        border = cardBorder,
                         shape = MaterialTheme.shapes.large
                     ) {
                         Column(
-                            modifier = Modifier.fillMaxWidth().padding(20.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(20.dp),
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
                             Text(
@@ -521,7 +489,7 @@ fun DashboardScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             Spacer(modifier = Modifier.height(10.dp))
-                            Button(
+                            FilledTonalButton(
                                 onClick = onNavigateToProtect,
                                 modifier = Modifier.testTag("dashboard_configure_blocks")
                             ) {
@@ -531,10 +499,11 @@ fun DashboardScreen(
                     }
                 }
             } else {
-                items(uiState.todayUsage.take(5), key = { it.packageName }) { usage ->
+                items(uiState.todayUsage.take(3), key = { it.packageName }) { usage ->
                     val rule = uiState.appRules.firstOrNull { it.packageName == usage.packageName }
                     Card(
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                        border = cardBorder,
                         shape = MaterialTheme.shapes.medium,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -557,7 +526,7 @@ fun DashboardScreen(
                                         append("${usage.launchCount} opens")
                                         if (rule != null && rule.dailyLimitMinutes > 0) {
                                             val rem = (rule.dailyLimitMinutes - usage.totalMinutes).coerceAtLeast(0)
-                                            append(" • ${rem}m left of ${rule.dailyLimitMinutes}m")
+                                            append(" • ${rem}m left")
                                         }
                                     },
                                     style = MaterialTheme.typography.bodySmall,
@@ -574,7 +543,7 @@ fun DashboardScreen(
                 }
             }
 
-            item { Spacer(modifier = Modifier.height(12.dp)) }
+            item { Spacer(modifier = Modifier.height(14.dp)) }
         }
     }
 }

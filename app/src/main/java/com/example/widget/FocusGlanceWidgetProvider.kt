@@ -71,9 +71,11 @@ class FocusGlanceWidgetProvider : AppWidgetProvider() {
             val goalText = OfflineAiCoachEngine.formatDuration(screenGoalMinutes)
             val subtitle = when (timerState.phase) {
                 TimerPhase.FOCUSING -> {
-                    val m = timerState.remainingSeconds / 60
-                    val s = timerState.remainingSeconds % 60
-                    "Focusing • ${String.format("%02d:%02d", m, s)} left"
+                    val displaySecs = if (timerState.isCountUp) timerState.elapsedSeconds else timerState.remainingSeconds
+                    val m = displaySecs / 60
+                    val s = displaySecs % 60
+                    val suffix = if (timerState.isCountUp) "elapsed" else "left"
+                    "Focusing • ${String.format("%02d:%02d", m, s)} $suffix"
                 }
                 TimerPhase.PAUSED -> "Focus paused • Tap to resume"
                 TimerPhase.BREAK -> "Mindful break active"

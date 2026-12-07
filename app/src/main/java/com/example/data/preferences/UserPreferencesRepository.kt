@@ -20,7 +20,7 @@ import java.security.MessageDigest
 private val Context.focusFlowDataStore: DataStore<Preferences> by preferencesDataStore(name = "focusflow_prefs")
 
 data class UserPreferencesState(
-    val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    val themeMode: ThemeMode = ThemeMode.DARK,
     val onboardingCompleted: Boolean = false,
     val dailyScreenGoalMinutes: Int = 180,
     val dailyFocusGoalMinutes: Int = 60,
@@ -42,7 +42,11 @@ data class UserPreferencesState(
     val ambientVolume: Float = 0.45f,
     val frictionMode: FrictionMode = FrictionMode.BREATHE,
     val pomodoroRoundsTarget: Int = 4,
-    val longBreakMinutes: Int = 15
+    val longBreakMinutes: Int = 15,
+    val blockYoutubeShorts: Boolean = true,
+    val blockInstagramReels: Boolean = true,
+    val studyChannelsCsv: String = "3Blue1Brown,Khan Academy,MIT OpenCourseWare,Fireship",
+    val lastFocusSubject: String = "Deep Focus"
 )
 
 class UserPreferencesRepository(private val context: Context) {
@@ -71,11 +75,15 @@ class UserPreferencesRepository(private val context: Context) {
         val FRICTION_MODE = stringPreferencesKey("friction_mode")
         val POMODORO_ROUNDS = intPreferencesKey("pomodoro_rounds_target")
         val LONG_BREAK_MIN = intPreferencesKey("long_break_minutes")
+        val BLOCK_YOUTUBE_SHORTS = booleanPreferencesKey("block_youtube_shorts")
+        val BLOCK_INSTAGRAM_REELS = booleanPreferencesKey("block_instagram_reels")
+        val STUDY_CHANNELS_CSV = stringPreferencesKey("study_channels_csv")
+        val LAST_FOCUS_SUBJECT = stringPreferencesKey("last_focus_subject")
     }
 
     val preferencesFlow: Flow<UserPreferencesState> = context.focusFlowDataStore.data.map { prefs ->
-        val themeName = prefs[Keys.THEME_MODE] ?: ThemeMode.SYSTEM.name
-        val theme = runCatching { ThemeMode.valueOf(themeName) }.getOrDefault(ThemeMode.SYSTEM)
+        val themeName = prefs[Keys.THEME_MODE] ?: ThemeMode.DARK.name
+        val theme = runCatching { ThemeMode.valueOf(themeName) }.getOrDefault(ThemeMode.DARK)
         val soundName = prefs[Keys.AMBIENT_SOUND] ?: AmbientSoundscape.OFF.name
         val sound = runCatching { AmbientSoundscape.valueOf(soundName) }.getOrDefault(AmbientSoundscape.OFF)
         val frictionName = prefs[Keys.FRICTION_MODE] ?: FrictionMode.BREATHE.name
@@ -103,7 +111,11 @@ class UserPreferencesRepository(private val context: Context) {
             ambientVolume = prefs[Keys.AMBIENT_VOLUME] ?: 0.45f,
             frictionMode = friction,
             pomodoroRoundsTarget = prefs[Keys.POMODORO_ROUNDS] ?: 4,
-            longBreakMinutes = prefs[Keys.LONG_BREAK_MIN] ?: 15
+            longBreakMinutes = prefs[Keys.LONG_BREAK_MIN] ?: 15,
+            blockYoutubeShorts = prefs[Keys.BLOCK_YOUTUBE_SHORTS] ?: true,
+            blockInstagramReels = prefs[Keys.BLOCK_INSTAGRAM_REELS] ?: true,
+            studyChannelsCsv = prefs[Keys.STUDY_CHANNELS_CSV] ?: "3Blue1Brown,Khan Academy,MIT OpenCourseWare,Fireship",
+            lastFocusSubject = prefs[Keys.LAST_FOCUS_SUBJECT] ?: "Deep Focus"
         )
     }
 
@@ -186,6 +198,22 @@ class UserPreferencesRepository(private val context: Context) {
             it[Keys.POMODORO_ROUNDS] = roundsTarget.coerceIn(1, 8)
             it[Keys.LONG_BREAK_MIN] = longBreakMinutes.coerceIn(5, 45)
         }
+    }
+
+    suspend fun setBlockYoutubeShorts(enabled: Boolean) {
+        context.focusFlowDataStore.edit { it[Keys.BLOCK_YOUTUBE_SHORTS] = enabled }
+    }
+
+    suspend fun setBlockInstagramReels(enabled: Boolean) {
+        context.focusFlowDataStore.edit { it[Keys.BLOCK_INSTAGRAM_REELS] = enabled }
+    }
+
+    suspend fun setStudyChannelsCsv(csv: String) {
+        context.focusFlowDataStore.edit { it[Keys.STUDY_CHANNELS_CSV] = csv }
+    }
+
+    suspend fun setLastFocusSubject(subject: String) {
+        context.focusFlowDataStore.edit { it[Keys.LAST_FOCUS_SUBJECT] = subject.ifBlank { "Deep Focus" } }
     }
 
     suspend fun recordFocusCompletion(earnedPoints: Int, todayKey: String, yesterdayKey: String) {

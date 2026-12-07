@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -24,6 +25,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.SkipNext
@@ -34,6 +36,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -60,6 +63,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.local.entity.FocusSessionMode
 import com.example.data.local.entity.FocusSessionStatus
@@ -87,7 +91,8 @@ fun FocusScreen(
     onToggleAllowedInFocus: (InstalledAppInfo, Boolean) -> Unit,
     onSelectAmbientSound: (AmbientSoundscape) -> Unit = {},
     onToggleAmbientPreview: (AmbientSoundscape) -> Unit = {},
-    onChangeAmbientVolume: (Float) -> Unit = {}
+    onChangeAmbientVolume: (Float) -> Unit = {},
+    onOpenStudyMode: () -> Unit = {}
 ) {
     val timer = uiState.timerState
     val isIdle = timer.phase == TimerPhase.IDLE
@@ -104,23 +109,37 @@ fun FocusScreen(
     var longBreakSlider by remember(uiState.preferences.longBreakMinutes) {
         mutableFloatStateOf(uiState.preferences.longBreakMinutes.toFloat())
     }
-    var selectedGoal by remember { mutableStateOf("Deep Focus") }
+    var selectedGoal by remember(uiState.preferences.lastFocusSubject) {
+        mutableStateOf(uiState.preferences.lastFocusSubject.ifBlank { "Deep Focus" })
+    }
     var showAllowedAppsDialog by remember { mutableStateOf(false) }
 
-    val goalOptions = listOf("Deep Focus", "Study Session", "Reading", "Coding", "Creative Work")
+    val subjectOptions = listOf("Deep Focus", "Coding", "Math", "Reading", "Exam Prep", "Writing")
+    val cardBorder = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
 
-    val displayedRemainingSec = if (isIdle) focusMinutesSlider.roundToInt() * 60 else timer.remainingSeconds
-    val totalSec = if (isIdle) (focusMinutesSlider.roundToInt() * 60).coerceAtLeast(60) else timer.totalPhaseSeconds.coerceAtLeast(1)
-    val targetFraction = (displayedRemainingSec.toFloat() / totalSec.toFloat()).coerceIn(0f, 1f)
+    val isStopwatchIdle = isIdle && selectedMode == FocusSessionMode.STOPWATCH
+    val isRunningCountUp = !isIdle && timer.isCountUp
+
+    val displayedSeconds = when {
+        isStopwatchIdle -> 0
+        isIdle -> focusMinutesSlider.roundToInt() * 60
+        isRunningCountUp -> timer.elapsedSeconds
+        else -> timer.remainingSeconds
+    }
+    val targetFraction = when {
+        isStopwatchIdle || isRunningCountUp -> 1f
+        isIdle -> 1f
+        else -> (displayedSeconds.toFloat() / timer.totalPhaseSeconds.coerceAtLeast(1).toFloat()).coerceIn(0f, 1f)
+    }
     val animatedSweep by animateFloatAsState(
         targetValue = targetFraction,
         animationSpec = spring(dampingRatio = 0.85f, stiffness = 240f),
         label = "focus_timer_sweep"
     )
 
-    val mins = displayedRemainingSec / 60
-    val secs = displayedRemainingSec % 60
-    val timeText = String.format("%02d:%02d", mins, secs)
+    val mins = displayedSeconds / 60
+    val secs = displayedSeconds % 60
+    val timeText = String.format(Locale.US, "%02d:%02d", mins, secs)
 
     if (showAllowedAppsDialog) {
         AllowedAppsDialog(
@@ -138,8 +157,8 @@ fun FocusScreen(
                 .widthIn(max = 720.dp)
                 .fillMaxSize()
                 .testTag("focus_list"),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 18.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {
             item {
                 Row(
@@ -148,17 +167,27 @@ fun FocusScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        "Focus Studio",
+                        "Focus",
                         style = MaterialTheme.typography.headlineLarge,
                         modifier = Modifier.semantics { heading() }
                     )
-                    OutlinedButton(
-                        onClick = { showAllowedAppsDialog = true },
-                        modifier = Modifier.testTag("focus_allowed_apps_button")
-                    ) {
-                        Icon(Icons.Rounded.Tune, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Allowed Apps")
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilledTonalButton(
+                            onClick = onOpenStudyMode,
+                            modifier = Modifier.testTag("focus_study_mode_button")
+                        ) {
+                            Icon(Icons.Rounded.MenuBook, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Study")
+                        }
+                        OutlinedButton(
+                            onClick = { showAllowedAppsDialog = true },
+                            modifier = Modifier.testTag("focus_allowed_apps_button")
+                        ) {
+                            Icon(Icons.Rounded.Tune, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Allowed")
+                        }
                     }
                 }
             }
@@ -176,10 +205,11 @@ fun FocusScreen(
                                             focusMinutesSlider = 25f
                                             breakMinutesSlider = 5f
                                         }
+                                        FocusSessionMode.STOPWATCH -> Unit
                                         FocusSessionMode.DEEP_STUDY -> {
                                             focusMinutesSlider = 50f
                                             breakMinutesSlider = 10f
-                                            selectedGoal = "Study Session"
+                                            selectedGoal = "Exam Prep"
                                         }
                                         FocusSessionMode.CUSTOM -> Unit
                                     }
@@ -187,7 +217,12 @@ fun FocusScreen(
                                 shape = SegmentedButtonDefaults.itemShape(index = idx, count = FocusSessionMode.entries.size),
                                 modifier = Modifier.testTag("focus_mode_${mode.name.lowercase()}")
                             ) {
-                                Text(mode.label)
+                                Text(
+                                    text = mode.label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                         }
                     }
@@ -198,10 +233,13 @@ fun FocusScreen(
             item {
                 Card(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                    border = cardBorder,
                     shape = MaterialTheme.shapes.extraLarge
                 ) {
                     Column(
-                        modifier = Modifier.fillMaxWidth().padding(24.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(24.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Surface(
@@ -212,19 +250,26 @@ fun FocusScreen(
                             },
                             shape = CircleShape
                         ) {
+                            val badgeText = when (timer.phase) {
+                                TimerPhase.IDLE -> {
+                                    if (selectedMode == FocusSessionMode.STOPWATCH) "Stopwatch • Open-ended"
+                                    else "${selectedMode.label} • ${roundsCount} Round(s)"
+                                }
+                                TimerPhase.FOCUSING -> {
+                                    if (timer.isCountUp) "${timer.goalLabel} • Counting Up"
+                                    else "${timer.goalLabel} • Round ${timer.currentRound}/${timer.totalRounds}"
+                                }
+                                TimerPhase.PAUSED -> "Paused • ${timer.goalLabel}"
+                                TimerPhase.BREAK -> "Mindful Break • Round ${timer.currentRound}/${timer.totalRounds}"
+                            }
                             Text(
-                                text = when (timer.phase) {
-                                    TimerPhase.IDLE -> "${selectedMode.label} • ${roundsCount} Round(s)"
-                                    TimerPhase.FOCUSING -> "${timer.goalLabel} • Round ${timer.currentRound}/${timer.totalRounds}"
-                                    TimerPhase.PAUSED -> "Paused • Round ${timer.currentRound}/${timer.totalRounds}"
-                                    TimerPhase.BREAK -> "Mindful Break • Round ${timer.currentRound}/${timer.totalRounds}"
-                                },
+                                text = badgeText,
                                 style = MaterialTheme.typography.labelLarge,
                                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
                             )
                         }
 
-                        Spacer(modifier = Modifier.height(20.dp))
+                        Spacer(modifier = Modifier.height(22.dp))
 
                         val trackColor = MaterialTheme.colorScheme.surfaceVariant
                         val arcColor = if (timer.phase == TimerPhase.BREAK) {
@@ -237,7 +282,11 @@ fun FocusScreen(
                             modifier = Modifier.size(230.dp),
                             contentAlignment = Alignment.Center
                         ) {
-                            Canvas(modifier = Modifier.fillMaxSize().padding(10.dp)) {
+                            Canvas(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(10.dp)
+                            ) {
                                 val strokePx = 14.dp.toPx()
                                 drawArc(
                                     color = trackColor,
@@ -261,7 +310,11 @@ fun FocusScreen(
                                 )
                                 if (!isIdle) {
                                     Text(
-                                        text = "${timer.distractionAttempts} distractions deflected",
+                                        text = if (isRunningCountUp) {
+                                            "${timer.distractionAttempts} deflected • counting up"
+                                        } else {
+                                            "${timer.distractionAttempts} distractions deflected"
+                                        },
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -272,87 +325,105 @@ fun FocusScreen(
                         Spacer(modifier = Modifier.height(20.dp))
 
                         if (isIdle) {
+                            // Subject Tag Chips
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                items(goalOptions) { label ->
+                                items(subjectOptions) { label ->
                                     FilterChip(
                                         selected = selectedGoal == label,
                                         onClick = { selectedGoal = label },
-                                        label = { Text(label) }
+                                        label = { Text(label) },
+                                        modifier = Modifier.testTag(
+                                            "focus_subject_${label.lowercase().replace(" ", "_")}"
+                                        )
                                     )
                                 }
                             }
                             Spacer(modifier = Modifier.height(14.dp))
-                            Column(modifier = Modifier.fillMaxWidth()) {
-                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                    Text("Focus Duration", style = MaterialTheme.typography.bodyMedium)
-                                    Text(
-                                        "${focusMinutesSlider.roundToInt()} min",
-                                        style = MaterialTheme.typography.labelLarge.copy(fontFamily = JetBrainsMonoFamily)
-                                    )
-                                }
-                                Slider(
-                                    value = focusMinutesSlider,
-                                    onValueChange = { focusMinutesSlider = it },
-                                    valueRange = 5f..120f,
-                                    steps = 22
+
+                            if (selectedMode == FocusSessionMode.STOPWATCH) {
+                                Text(
+                                    text = "Count-up timer — tracks your focus minutes until you tap Finish.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
-                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                    Text("Break Duration", style = MaterialTheme.typography.bodyMedium)
-                                    Text(
-                                        "${breakMinutesSlider.roundToInt()} min",
-                                        style = MaterialTheme.typography.labelLarge.copy(fontFamily = JetBrainsMonoFamily)
-                                    )
-                                }
-                                Slider(
-                                    value = breakMinutesSlider,
-                                    onValueChange = { breakMinutesSlider = it },
-                                    valueRange = 0f..30f,
-                                    steps = 5
-                                )
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text("Pomodoro Rounds", style = MaterialTheme.typography.bodyMedium)
-                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        listOf(1, 2, 4, 6).forEach { count ->
-                                            FilterChip(
-                                                selected = roundsCount == count,
-                                                onClick = { roundsCount = count },
-                                                label = { Text("${count}x") },
-                                                modifier = Modifier.testTag("focus_rounds_$count")
-                                            )
-                                        }
-                                    }
-                                }
-                                if (roundsCount > 1) {
+                            } else {
+                                Column(modifier = Modifier.fillMaxWidth()) {
                                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                        Text("Final Long Break", style = MaterialTheme.typography.bodyMedium)
+                                        Text("Focus Duration", style = MaterialTheme.typography.bodyMedium)
                                         Text(
-                                            "${longBreakSlider.roundToInt()} min",
+                                            "${focusMinutesSlider.roundToInt()} min",
                                             style = MaterialTheme.typography.labelLarge.copy(fontFamily = JetBrainsMonoFamily)
                                         )
                                     }
                                     Slider(
-                                        value = longBreakSlider,
-                                        onValueChange = { longBreakSlider = it },
-                                        valueRange = 5f..35f,
+                                        value = focusMinutesSlider,
+                                        onValueChange = { focusMinutesSlider = it },
+                                        valueRange = 5f..120f,
+                                        steps = 22
+                                    )
+                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                        Text("Break Duration", style = MaterialTheme.typography.bodyMedium)
+                                        Text(
+                                            "${breakMinutesSlider.roundToInt()} min",
+                                            style = MaterialTheme.typography.labelLarge.copy(fontFamily = JetBrainsMonoFamily)
+                                        )
+                                    }
+                                    Slider(
+                                        value = breakMinutesSlider,
+                                        onValueChange = { breakMinutesSlider = it },
+                                        valueRange = 0f..30f,
                                         steps = 5
                                     )
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text("Pomodoro Rounds", style = MaterialTheme.typography.bodyMedium)
+                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            listOf(1, 2, 4, 6).forEach { count ->
+                                                FilterChip(
+                                                    selected = roundsCount == count,
+                                                    onClick = { roundsCount = count },
+                                                    label = { Text("${count}x") },
+                                                    modifier = Modifier.testTag("focus_rounds_$count")
+                                                )
+                                            }
+                                        }
+                                    }
+                                    if (roundsCount > 1) {
+                                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                            Text("Final Long Break", style = MaterialTheme.typography.bodyMedium)
+                                            Text(
+                                                "${longBreakSlider.roundToInt()} min",
+                                                style = MaterialTheme.typography.labelLarge.copy(fontFamily = JetBrainsMonoFamily)
+                                            )
+                                        }
+                                        Slider(
+                                            value = longBreakSlider,
+                                            onValueChange = { longBreakSlider = it },
+                                            valueRange = 5f..35f,
+                                            steps = 5
+                                        )
+                                    }
                                 }
                             }
-                            Spacer(modifier = Modifier.height(12.dp))
+
+                            Spacer(modifier = Modifier.height(14.dp))
                             Button(
                                 onClick = {
-                                    onStartSession(
-                                        focusMinutesSlider.roundToInt(),
-                                        breakMinutesSlider.roundToInt(),
-                                        selectedMode,
-                                        selectedGoal,
-                                        roundsCount,
-                                        longBreakSlider.roundToInt()
-                                    )
+                                    if (selectedMode == FocusSessionMode.STOPWATCH) {
+                                        onStartSession(25, 0, FocusSessionMode.STOPWATCH, selectedGoal, 1, 5)
+                                    } else {
+                                        onStartSession(
+                                            focusMinutesSlider.roundToInt(),
+                                            breakMinutesSlider.roundToInt(),
+                                            selectedMode,
+                                            selectedGoal,
+                                            roundsCount,
+                                            longBreakSlider.roundToInt()
+                                        )
+                                    }
                                 },
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -361,7 +432,10 @@ fun FocusScreen(
                             ) {
                                 Icon(Icons.Rounded.PlayArrow, contentDescription = null)
                                 Spacer(modifier = Modifier.width(8.dp))
-                                Text("Begin Focus Session")
+                                Text(
+                                    if (selectedMode == FocusSessionMode.STOPWATCH) "Start Stopwatch"
+                                    else "Begin Focus Session"
+                                )
                             }
                         } else {
                             Row(
@@ -371,7 +445,10 @@ fun FocusScreen(
                                 if (timer.phase == TimerPhase.BREAK) {
                                     Button(
                                         onClick = onSkipBreak,
-                                        modifier = Modifier.weight(1f).height(50.dp).testTag("focus_skip_break")
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(50.dp)
+                                            .testTag("focus_skip_break")
                                     ) {
                                         Icon(Icons.Rounded.SkipNext, contentDescription = null)
                                         Spacer(modifier = Modifier.width(6.dp))
@@ -382,7 +459,10 @@ fun FocusScreen(
                                         onClick = {
                                             if (timer.phase == TimerPhase.PAUSED) onResumeTimer() else onPauseTimer()
                                         },
-                                        modifier = Modifier.weight(1f).height(50.dp).testTag("focus_pause_resume")
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(50.dp)
+                                            .testTag("focus_pause_resume")
                                     ) {
                                         Icon(
                                             if (timer.phase == TimerPhase.PAUSED) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
@@ -394,7 +474,10 @@ fun FocusScreen(
                                 }
                                 OutlinedButton(
                                     onClick = onStopTimer,
-                                    modifier = Modifier.weight(1f).height(50.dp).testTag("focus_stop_button")
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(50.dp)
+                                        .testTag("focus_stop_button")
                                 ) {
                                     Icon(Icons.Rounded.Stop, contentDescription = null)
                                     Spacer(modifier = Modifier.width(6.dp))
@@ -412,6 +495,7 @@ fun FocusScreen(
                 val isPreviewing = uiState.activeAmbientSound != AmbientSoundscape.OFF
                 Card(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                    border = cardBorder,
                     shape = MaterialTheme.shapes.large,
                     modifier = Modifier.testTag("focus_ambient_card")
                 ) {
@@ -428,7 +512,7 @@ fun FocusScreen(
                                 Icon(Icons.Rounded.GraphicEq, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Column {
-                                    Text("Offline Ambient Soundscape", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                    Text("Ambient Soundscape", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                                     Text(selectedSound.subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                             }
@@ -488,10 +572,11 @@ fun FocusScreen(
                 item {
                     Card(
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                        border = cardBorder,
                         shape = MaterialTheme.shapes.large
                     ) {
                         Text(
-                            text = "No focus sessions completed yet. Start a Pomodoro or Deep Study block above to track your history and grow your streak.",
+                            text = "No focus sessions completed yet. Start a Pomodoro, Stopwatch, or Deep Study block above to build your streak.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(18.dp)
@@ -504,10 +589,13 @@ fun FocusScreen(
                     val completed = session.status == FocusSessionStatus.COMPLETED.name
                     Card(
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                        border = cardBorder,
                         shape = MaterialTheme.shapes.medium
                     ) {
                         Row(
-                            modifier = Modifier.fillMaxWidth().padding(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(14.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(
@@ -526,7 +614,11 @@ fun FocusScreen(
                             }
                             Column(horizontalAlignment = Alignment.End) {
                                 Text(
-                                    text = "${session.completedMinutes}/${session.plannedMinutes}m",
+                                    text = if (session.mode == FocusSessionMode.STOPWATCH.name) {
+                                        "${session.completedMinutes}m"
+                                    } else {
+                                        "${session.completedMinutes}/${session.plannedMinutes}m"
+                                    },
                                     style = MaterialTheme.typography.titleSmall.copy(fontFamily = JetBrainsMonoFamily),
                                     color = if (completed) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -541,7 +633,7 @@ fun FocusScreen(
                 }
             }
 
-            item { Spacer(modifier = Modifier.height(12.dp)) }
+            item { Spacer(modifier = Modifier.height(14.dp)) }
         }
     }
 }

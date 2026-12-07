@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -17,7 +18,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.HourglassBottom
-import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.PlayDisabled
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AlertDialog
@@ -25,6 +26,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -61,6 +63,8 @@ fun ProtectAppsTab(
     uiState: MainUiState,
     catalogHelper: AppCatalogHelper,
     onRequestRuleChange: (action: () -> Unit, isRelaxing: Boolean) -> Unit,
+    onToggleYoutubeShorts: (Boolean) -> Unit = {},
+    onToggleInstagramReels: (Boolean) -> Unit = {},
     onToggleBlocked: (InstalledAppInfo, Boolean) -> Unit,
     onSetTempBlock: (InstalledAppInfo, Int) -> Unit,
     onSetDailyLimit: (InstalledAppInfo, Int, Int) -> Unit,
@@ -72,6 +76,7 @@ fun ProtectAppsTab(
     var selectedCategory by remember { mutableStateOf<AppCategory?>(null) }
     var editingApp by remember { mutableStateOf<InstalledAppInfo?>(null) }
 
+    val cardBorder = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
     val rulesByPkg = remember(uiState.appRules) { uiState.appRules.associateBy { it.packageName } }
     val usageByPkg = remember(uiState.todayUsage) { uiState.todayUsage.associateBy { it.packageName } }
 
@@ -115,18 +120,100 @@ fun ProtectAppsTab(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         if (!uiState.permissions.accessibilityEnabled) {
             item {
                 PermissionActionCard(
                     title = "Accessibility Blocker Offline",
-                    description = "Enable FocusFlow Accessibility Service so blocked apps and daily limits show the calm reminder screen.",
+                    description = "Enable FocusFlow Accessibility Service so blocked apps, YouTube Shorts, Instagram Reels, and daily limits are intercepted.",
                     buttonLabel = "Enable Service",
                     testTag = "protect_enable_accessibility",
                     onAction = { PermissionChecker.openAccessibilitySettings(context) }
                 )
+            }
+        }
+
+        // Regain-style Short-Form Feed Shields Card
+        item {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                border = cardBorder,
+                shape = MaterialTheme.shapes.large,
+                modifier = Modifier.testTag("short_form_shields_card")
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            Icons.Rounded.PlayDisabled,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Column {
+                            Text(
+                                "Short-Form Feed Shields",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                "Keep long-form search & messages while blocking endless vertical feeds.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("YouTube Shorts Blocker", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                            Text(
+                                "Exits YouTube Shorts automatically via Accessibility",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = uiState.preferences.blockYoutubeShorts,
+                            onCheckedChange = { wantEnable ->
+                                onRequestRuleChange({ onToggleYoutubeShorts(wantEnable) }, !wantEnable)
+                            },
+                            modifier = Modifier.testTag("shield_youtube_shorts")
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Instagram Reels Blocker", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                            Text(
+                                "Blocks Instagram Reels while keeping DMs & posts",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = uiState.preferences.blockInstagramReels,
+                            onCheckedChange = { wantEnable ->
+                                onRequestRuleChange({ onToggleInstagramReels(wantEnable) }, !wantEnable)
+                            },
+                            modifier = Modifier.testTag("shield_instagram_reels")
+                        )
+                    }
+                }
             }
         }
 
@@ -137,7 +224,9 @@ fun ProtectAppsTab(
                 placeholder = { Text("Search installed apps...") },
                 leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
                 singleLine = true,
-                modifier = Modifier.fillMaxWidth().testTag("apps_search_field")
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("apps_search_field")
             )
         }
 
@@ -164,6 +253,7 @@ fun ProtectAppsTab(
             item {
                 Card(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                    border = cardBorder,
                     shape = MaterialTheme.shapes.large
                 ) {
                     Text(
@@ -183,8 +273,11 @@ fun ProtectAppsTab(
 
                 Card(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                    border = cardBorder,
                     shape = MaterialTheme.shapes.medium,
-                    modifier = Modifier.fillMaxWidth().clickable { editingApp = app }
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { editingApp = app }
                 ) {
                     Row(
                         modifier = Modifier.padding(14.dp),
@@ -226,7 +319,7 @@ fun ProtectAppsTab(
             }
         }
 
-        item { Spacer(modifier = Modifier.height(12.dp)) }
+        item { Spacer(modifier = Modifier.height(14.dp)) }
     }
 }
 
